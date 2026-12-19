@@ -1,5 +1,9 @@
 # Claude Code compatibility
 
+<p align="right">
+    <strong>English</strong> | <a href="./zh_CN/claude-compat.md">中文</a>
+</p>
+
 This fork reads the Claude Code configuration where Claude Code keeps it, in the home directory
 and in projects, so skills and instructions are maintained in one place and used by both tools.
 Nothing is copied or generated, and there is nothing to set up: when the files below exist, they
