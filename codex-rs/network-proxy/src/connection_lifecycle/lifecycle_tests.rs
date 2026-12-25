@@ -83,6 +83,7 @@ async fn assert_stop_closes_connections(stop: StopProxy) -> Result<()> {
     };
     config.set_allowed_domains(vec![Ipv4Addr::LOCALHOST.to_string()]);
     let builder = NetworkProxy::builder().state(Arc::new(network_proxy_state_for_policy(config)));
+    // WINDOWS-REMNANT
     let proxy = if cfg!(target_os = "windows") {
         builder
             .http_addr(SocketAddr::from((Ipv4Addr::LOCALHOST, 0)))

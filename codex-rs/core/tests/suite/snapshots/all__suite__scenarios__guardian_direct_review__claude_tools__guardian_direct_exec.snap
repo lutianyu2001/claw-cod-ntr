@@ -1,14 +1,14 @@
 ---
-source: core/tests/suite/scenarios_guardian_direct_review.rs
-assertion_line: 256
+source: core/tests/suite/scenarios_guardian_direct_review_claude_tools.rs
+assertion_line: 214
 expression: snapshot
 ---
 Scenario: Sequential direct Guardian reviews of recorded Bash calls on the same thread.
 
 ## Window 1
 -- request 1 (turn) --
-00:additional_tools/developer (1; hash=c6506734fadf92a6):
-        - namespace/functions; hash=d7873983e38e806e
+00:additional_tools/developer (1; hash=1f346d5887cef47b):
+        - namespace/functions; hash=820d884f3132dc13
           - custom/exec
           - function/wait
 01:message/developer:

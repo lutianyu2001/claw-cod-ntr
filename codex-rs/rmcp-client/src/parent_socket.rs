@@ -1,5 +1,11 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+
 //! Authenticate the launcher and its local MCP listener before sending data.
 
+// WINDOWS-REMNANT
 #[cfg(not(windows))]
 use std::io;
 use std::path::PathBuf;
@@ -8,6 +14,7 @@ use serde::Deserialize;
 
 use crate::rmcp_client::ByteStream;
 
+// WINDOWS-REMNANT
 #[cfg(windows)]
 #[path = "parent_socket_windows.rs"]
 mod windows;
@@ -15,10 +22,13 @@ mod windows;
 /// A socket address supplied by the host process, never by the MCP declaration.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct ParentSocket {
+    // WINDOWS-REMNANT
     #[cfg_attr(windows, serde(default, deserialize_with = "windows::binding_field"))]
     path: PathBuf,
+    // WINDOWS-REMNANT
     #[cfg(not(windows))]
     pid: i32,
+    // WINDOWS-REMNANT
     #[cfg(windows)]
     #[serde(flatten)]
     host: windows::HostProcess,
@@ -29,8 +39,10 @@ impl ParentSocket {
     pub fn is_launcher(pid: u32) -> bool {
         #[cfg(unix)]
         let parent = Some(std::os::unix::process::parent_id());
+        // WINDOWS-REMNANT
         #[cfg(windows)]
         let parent = windows::parent_pid();
+        // WINDOWS-REMNANT
         #[cfg(not(any(unix, windows)))]
         let parent = None;
 
@@ -69,6 +81,7 @@ impl ParentSocket {
         Ok(Box::new(stream))
     }
 
+    // WINDOWS-REMNANT
     #[cfg(not(any(unix, windows)))]
     pub(crate) async fn connect(&self) -> io::Result<Box<dyn ByteStream>> {
         Err(io::ErrorKind::Unsupported.into())

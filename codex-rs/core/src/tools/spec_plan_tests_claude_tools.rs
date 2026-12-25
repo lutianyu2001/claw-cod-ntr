@@ -43,15 +43,10 @@ async fn reviewer_tool_policy_require_managed_secondary_environments() {
         let (mut session, mut turn) = make_session_and_context().await;
         session.tool_policy = Arc::new(codex_guardian_reviewer::reviewer_tool_policy());
         set_feature(&mut turn, Feature::ViewImage, /*enabled*/ true);
-        set_feature(&mut turn, Feature::DeferEnvironmentContext, defer);
-        let TurnEnvironmentState::Ready(primary) = turn
-            .initial_environments
-            .environments
-            .first_mut()
-            .expect("default environment")
-        else {
-            panic!("default environment should be ready");
-        };
+        update_turn_settings_for_test(&mut turn, |settings| {
+            Arc::make_mut(&mut settings.model_info).defer_environment_context = defer;
+        });
+        let primary = turn.initial_environments.ready_mut(/*index*/ 0);
         primary.config_mut().permission_profile =
             codex_protocol::models::PermissionProfileSnapshot::legacy(
                 codex_protocol::models::PermissionProfile::workspace_write(),
@@ -59,14 +54,7 @@ async fn reviewer_tool_policy_require_managed_secondary_environments() {
         duplicate_default_environment(&mut turn);
         let secondary_workspace_root =
             codex_utils_path_uri::PathUri::from_abs_path(&turn.config.cwd.join("secondary"));
-        let TurnEnvironmentState::Ready(secondary) = turn
-            .initial_environments
-            .environments
-            .get_mut(1)
-            .expect("secondary environment")
-        else {
-            panic!("secondary environment should be ready");
-        };
+        let secondary = turn.initial_environments.ready_mut(/*index*/ 1);
         secondary.config_mut().workspace_roots = vec![secondary_workspace_root];
         secondary.config_mut().permission_profile =
             codex_protocol::models::PermissionProfileSnapshot::legacy(secondary_profile);
@@ -211,14 +199,7 @@ async fn bash_guidance_follows_executor_platform_and_fallbacks() {
                 Arc::make_mut(&mut settings.model_info).shell_type =
                     ConfigShellToolType::UnifiedExec;
             });
-            let TurnEnvironmentState::Ready(environment) = turn
-                .initial_environments
-                .environments
-                .first_mut()
-                .expect("default environment")
-            else {
-                panic!("default environment should be ready");
-            };
+            let environment = turn.initial_environments.ready_mut(/*index*/ 0);
             environment.executor_platform_os = platform_os.map(str::to_string);
             if multiple_environments {
                 duplicate_default_environment(turn);

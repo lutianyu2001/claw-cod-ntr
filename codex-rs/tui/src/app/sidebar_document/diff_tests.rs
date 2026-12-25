@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+
 #![cfg(test)]
 
 use super::*;
@@ -8,6 +13,7 @@ use crate::app::tests::test_thread_session;
 use crate::slash_command::SlashCommand;
 use crate::test_support::boxed_future;
 use codex_app_server_client::AppServerClient;
+use codex_utils_path_uri::LegacyAppPathString;
 use pretty_assertions::assert_eq;
 use ratatui::layout::Size;
 use tokio::sync::mpsc::UnboundedReceiver;
@@ -45,6 +51,7 @@ async fn slash_diff_opens_one_reader_and_only_the_latest_result_updates_it() -> 
     let thread = ThreadId::new();
     let local_session = test_thread_session(thread, app.config.cwd.to_path_buf());
     let mut remote_session = local_session.clone();
+    // WINDOWS-REMNANT
     let foreign_path = if cfg!(windows) { "/repo" } else { r"D:\repo" };
     remote_session.cwd = PathUri::try_from(LegacyAppPathString::from_string(foreign_path))?;
     app.configure_test_session(remote_session);

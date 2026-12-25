@@ -43,6 +43,7 @@ async fn ungranted_helper_runs_an_absolute_script_without_a_shebang() -> anyhow:
     Ok(())
 }
 
+// WINDOWS-REMNANT
 #[cfg(windows)]
 #[test]
 fn granted_helper_requires_an_explicit_exe_at_startup() {

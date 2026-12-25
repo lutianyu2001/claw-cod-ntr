@@ -59,6 +59,7 @@ async fn spawned_agent_uses_effective_service_tier_from_handshake_through_first_
         ],
     ])
     .await;
+    server.allow_skipping_warmup(/*connection_index*/ 1);
     let tier_enabled = if tier == "ultrafast" {
         ultrafast_mode_enabled
     } else {
@@ -97,14 +98,9 @@ async fn spawned_agent_uses_effective_service_tier_from_handshake_through_first_
                 .expect("configure Ultra Fast mode");
             config.service_tier = Some(root_tier.to_string());
         })
-        .build_with_websocket_server(&server)
+        .build_with_prewarmed_websocket(&server)
         .await?;
     let mut created_threads = test.thread_manager.subscribe_thread_created();
-    tokio::time::timeout(
-        Duration::from_secs(5),
-        server.wait_for_request(/*connection_index*/ 0, /*request_index*/ 0),
-    )
-    .await?;
     test.codex
         .start_or_steer_turn(
             TurnInputRequest::user_input(vec![UserInput::Text {
@@ -137,27 +133,15 @@ async fn spawned_agent_uses_effective_service_tier_from_handshake_through_first_
         handshakes[1].header(X_CODEX_ROUTING_HINT_HEADER),
         Some(expected_hint)
     );
-    let child_warmup = tokio::time::timeout(
-        Duration::from_secs(5),
-        server.wait_for_request(/*connection_index*/ 1, /*request_index*/ 0),
-    )
-    .await?
-    .body_json();
-    assert_eq!(child_warmup["generate"], false);
-    assert_eq!(
-        child_warmup["service_tier"].as_str(),
-        tier_enabled.then_some(tier)
-    );
-    let child_request = tokio::time::timeout(
-        Duration::from_secs(5),
-        server.wait_for_request(/*connection_index*/ 1, /*request_index*/ 1),
-    )
-    .await?
-    .body_json();
-    assert_eq!(
-        child_request["service_tier"].as_str(),
-        tier_enabled.then_some(tier)
-    );
+    server
+        .wait_for_generation(/*connection_index*/ 1, /*generation_index*/ 0)
+        .await?;
+    for request in &server.connections()[1] {
+        assert_eq!(
+            request.body_json()["service_tier"].as_str(),
+            tier_enabled.then_some(tier)
+        );
+    }
     assert_eq!(server.handshakes().len(), 2);
     child.shutdown_and_wait().await?;
     test.codex.shutdown_and_wait().await?;

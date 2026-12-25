@@ -119,7 +119,7 @@ pub(super) async fn preloaded_skills(
         .await;
     let snapshot = invocation
         .session
-        .host_skills_for_step(&invocation.turn, &environments)
+        .host_skills_for_step(&invocation.step_context.turn, &environments)
         .await;
     let outcome = snapshot.outcome();
     let invocable = outcome
@@ -193,7 +193,7 @@ async fn handle_call(invocation: ToolInvocation) -> Result<Box<dyn ToolOutput>, 
         .await;
     let snapshot = invocation
         .session
-        .host_skills_for_step(&invocation.turn, &environments)
+        .host_skills_for_step(&invocation.step_context.turn, &environments)
         .await;
     let outcome = snapshot.outcome();
     let Some(found) = outcome
@@ -245,9 +245,12 @@ async fn handle_call(invocation: ToolInvocation) -> Result<Box<dyn ToolOutput>, 
     }
     // The skill's `allowed-tools` run without asking for the rest of this turn, and its
     // `disallowed-tools` are taken away from the next request on.
-    codex_skills_extension::deny_skill_tools(&invocation.turn.extension_data, &contents);
+    codex_skills_extension::deny_skill_tools(
+        &invocation.step_context.turn.extension_data,
+        &contents,
+    );
     codex_skills_extension::grant_skill_tools(
-        &invocation.turn.extension_data,
+        &invocation.step_context.turn.extension_data,
         codex_skills_extension::skill_tool_grants(
             &contents,
             &path.as_path().to_string_lossy(),
@@ -279,6 +282,7 @@ async fn run_forked(
     }
     if let Some(model) = frontmatter.model.as_deref().and_then(|model| {
         invocation
+            .step_context
             .turn
             .config
             .mod_config

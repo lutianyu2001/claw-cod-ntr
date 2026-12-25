@@ -77,6 +77,7 @@ pub fn local_settings_paths(project_dir: &Path, home_dir: Option<&Path>) -> Vec<
 /// The repository root whose `.claude/settings.local.json` Claude Code reads for
 /// `project_dir`, when it reads one there.
 fn local_settings_root(project_dir: &Path, home_dir: Option<&Path>) -> Option<PathBuf> {
+    // WINDOWS-REMNANT
     if cfg!(windows) {
         return None;
     }

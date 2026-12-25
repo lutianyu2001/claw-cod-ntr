@@ -717,6 +717,7 @@ if payload["tool_input"]["command"] != "echo score-seed":
                 ),
             )
             .expect("write gated rewrite hook");
+            // WINDOWS-REMNANT
             let python = if cfg!(windows) { "python" } else { "python3" };
             std::fs::write(
                 home.join("hooks.json"),
@@ -964,6 +965,7 @@ async fn recorded_patch_review_preserves_actor_context(
                 &std::fs::read(&config_path).expect("read patch hook config"),
             )
             .expect("parse patch hook config");
+            // WINDOWS-REMNANT
             let python = if cfg!(windows) { "python" } else { "python3" };
             let rewrite = json!({
                 "hookSpecificOutput": {
@@ -1367,6 +1369,7 @@ if payload["hook_event_name"] == "PreToolUse" and payload["tool_name"] == {tool_
 "#
         ),
     )?;
+    // WINDOWS-REMNANT
     let python = if cfg!(windows) { "python" } else { "python3" };
     let group = json!({
         "matcher": "Bash|apply_patch",

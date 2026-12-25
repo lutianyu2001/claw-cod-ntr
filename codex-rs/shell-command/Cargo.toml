@@ -1,3 +1,8 @@
+# SPDX-FileCopyrightText: Copyright 2025 OpenAI
+# SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+# SPDX-License-Identifier: Apache-2.0
+# Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+
 [package]
 name = "codex-shell-command"
 version.workspace = true
@@ -23,6 +28,7 @@ tree-sitter-powershell = { workspace = true }
 url = { workspace = true }
 which = { workspace = true }
 
+# WINDOWS-REMNANT
 [target.'cfg(windows)'.dependencies]
 windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_Security", "Win32_System_Memory"] }
 

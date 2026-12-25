@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+
 //! Exercise directory claims and redirect boundaries over the app-server protocol.
 
 use super::DEFAULT_READ_TIMEOUT;
@@ -37,6 +42,10 @@ async fn error(server: &mut TestAppServer, params: Value) -> Result<i64> {
         server.read_stream_until_error_message(RequestId::Integer(id)),
     )
     .await??;
+    assert_eq!(
+        error.error.data,
+        Some(json!({"directoryClaimAttempted": false}))
+    );
     Ok(error.error.code)
 }
 
@@ -133,6 +142,7 @@ async fn validates_all_inputs_before_creating_ancestors() -> Result<()> {
         request[field] = invalid;
         assert_eq!(error(&mut server, request).await?, -32600);
     }
+    // WINDOWS-REMNANT
     #[cfg(windows)]
     {
         let path = format!(r"\\?\{}\foo/../bar", root.display());

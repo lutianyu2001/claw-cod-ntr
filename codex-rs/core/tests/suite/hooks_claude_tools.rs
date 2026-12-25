@@ -40,6 +40,7 @@ async fn agent_plugin_hook_requires_approval_and_writes_to_isolated_data() -> Re
             "extensions": {"com.openai": {"hooks": "./.codex-plugin/hooks.json"}},
         }))?,
     )?;
+    // WINDOWS-REMNANT
     let python = if cfg!(windows) { "python" } else { "python3" };
     fs::write(
         root.join(".codex-plugin/hooks.json"),
@@ -98,6 +99,7 @@ print("{}")
 
 /// A pending `Write` (or a patch `Bash` hands to `apply_patch`) in a code-mode cell keeps its
 /// arguments out of the conversation until its `PreToolUse` hook has answered.
+// WINDOWS-REMNANT
 #[cfg_attr(windows, ignore = "no Bash on Windows")]
 #[test_case::test_case(false, PendingPatchCall::Direct; "allowed patch")]
 #[test_case::test_case(true, PendingPatchCall::Direct; "denied patch")]

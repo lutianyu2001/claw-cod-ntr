@@ -199,7 +199,7 @@ impl<'a> ToolSwap<'a> {
 /// once they have run: a hook that formats the file it was given (prettier, rustfmt, black)
 /// does not make the next edit of it refused as changed since read, as in Claude Code.
 pub(crate) async fn record_after_post_tool_use(invocation: &ToolInvocation) {
-    if !enabled(&invocation.turn) || !invocation.tool_name.is_default_namespace() {
+    if !enabled(&invocation.step_context.turn) || !invocation.tool_name.is_default_namespace() {
         return;
     }
     let ToolPayload::Function { arguments } = &invocation.payload else {
@@ -220,7 +220,7 @@ pub(crate) async fn record_after_post_tool_use(invocation: &ToolInvocation) {
 pub(crate) async fn after_tool_call(invocation: &ToolInvocation) {
     let edited = if !invocation.tool_name.is_default_namespace() {
         Vec::new()
-    } else if enabled(&invocation.turn) {
+    } else if enabled(&invocation.step_context.turn) {
         match &invocation.payload {
             ToolPayload::Function { arguments } => {
                 written_file_path(&invocation.tool_name.name, arguments)

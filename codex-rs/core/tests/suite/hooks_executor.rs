@@ -402,6 +402,7 @@ enum HookEnvironment {
     Secondary,
 }
 
+// WINDOWS-REMNANT
 #[cfg_attr(windows, ignore = "no exec_command on Windows")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn nested_command_metadata_considers_other_selected_environments() -> Result<()> {

@@ -225,15 +225,15 @@ fn rules_for(session: &Session, project_dir: &Path, project_trusted: bool) -> Ar
 /// The working directory of the call: its executor's, or the session's when the call has
 /// no single executor (an MCP tool).
 fn call_directory(invocation: &ToolInvocation) -> (PathUri, Option<String>) {
-    match selected_executor(
-        &invocation.environments,
-        &invocation.step_context.environments,
-    ) {
+    match selected_executor(&invocation.environments, &invocation.step_context) {
         Ok(environment) => (
             environment.cwd().clone(),
             Some(environment.selection.environment_id.clone()),
         ),
-        Err(_) => (PathUri::from_abs_path(&invocation.turn.config.cwd), None),
+        Err(_) => (
+            PathUri::from_abs_path(&invocation.step_context.turn.config.cwd),
+            None,
+        ),
     }
 }
 
@@ -286,13 +286,18 @@ pub(super) fn remove_tools_denied_by(rules: &PermissionRules, registry: &mut Too
 /// path, which `rg` runs in) out of the files Claude Code's `Read` deny rules cover, as
 /// Claude Code's own tools add them. Empty when no such rule applies.
 pub(crate) fn read_deny_args(invocation: &ToolInvocation, search_dir: &str) -> Vec<String> {
-    if !super::enabled(&invocation.turn) {
+    if !super::enabled(&invocation.step_context.turn) {
         return Vec::new();
     }
     let rules = rules_for(
         &invocation.session,
-        invocation.turn.config.cwd.as_path(),
-        invocation.turn.config.active_project.is_trusted(),
+        invocation.step_context.turn.config.cwd.as_path(),
+        invocation
+            .step_context
+            .turn
+            .config
+            .active_project
+            .is_trusted(),
     );
     if rules.is_empty() {
         return Vec::new();
@@ -312,16 +317,22 @@ pub(crate) async fn check_permission(
     input: PermissionInput<'_>,
 ) -> Result<PermissionGuard, FunctionCallError> {
     let mut guard = PermissionGuard::new(&invocation.session);
-    if !super::enabled(&invocation.turn) {
+    if !super::enabled(&invocation.step_context.turn) {
         return Ok(guard);
     }
     let rules = rules_for(
         &invocation.session,
-        invocation.turn.config.cwd.as_path(),
-        invocation.turn.config.active_project.is_trusted(),
+        invocation.step_context.turn.config.cwd.as_path(),
+        invocation
+            .step_context
+            .turn
+            .config
+            .active_project
+            .is_trusted(),
     );
     // The `allowed-tools` of the skills invoked in this turn allow what they name.
-    let granted = codex_skills_extension::granted_skill_tools(&invocation.turn.extension_data);
+    let granted =
+        codex_skills_extension::granted_skill_tools(&invocation.step_context.turn.extension_data);
     let rules = if granted.is_empty() {
         rules
     } else {
@@ -334,17 +345,14 @@ pub(crate) async fn check_permission(
     let cwd = PathBuf::from(cwd_uri.inferred_native_path_string());
     // Where a command starts: where `Bash`'s `cd` left the session, as `cd <that directory>`
     // in a compound command is dropped against it.
-    let command_cwd = selected_executor(
-        &invocation.environments,
-        &invocation.step_context.environments,
-    )
-    .map(|environment| {
-        PathBuf::from(
-            super::shell_cwd::working_directory(invocation, environment)
-                .inferred_native_path_string(),
-        )
-    })
-    .unwrap_or_else(|_| cwd.clone());
+    let command_cwd = selected_executor(&invocation.environments, &invocation.step_context)
+        .map(|environment| {
+            PathBuf::from(
+                super::shell_cwd::working_directory(invocation, environment)
+                    .inferred_native_path_string(),
+            )
+        })
+        .unwrap_or_else(|_| cwd.clone());
     let paths = match input {
         PermissionInput::ReadPath(path) | PermissionInput::EditPath(path) => {
             rule_paths(invocation, &cwd_uri, &cwd, path).await
@@ -421,10 +429,7 @@ async fn rule_paths(
 ) -> Vec<PathBuf> {
     let mut paths = vec![cwd.join(path)];
     let (Ok(environment), Ok(uri)) = (
-        selected_executor(
-            &invocation.environments,
-            &invocation.step_context.environments,
-        ),
+        selected_executor(&invocation.environments, &invocation.step_context),
         cwd_uri.join(path),
     ) else {
         return paths;

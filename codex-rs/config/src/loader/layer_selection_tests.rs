@@ -7,14 +7,19 @@
 
 //! Selecting user and managed config files and skipping layers or rules.
 
+// WINDOWS-REMNANT
 #[cfg(windows)]
 use super::DEFAULT_PROGRAM_DATA_DIR_WINDOWS;
+// WINDOWS-REMNANT
 #[cfg(windows)]
 use super::has_local_managed_configuration_with_system_requirements_path;
+// WINDOWS-REMNANT
 #[cfg(windows)]
 use super::windows_codex_system_dir;
+// WINDOWS-REMNANT
 #[cfg(windows)]
 use super::windows_program_data_dir_from_known_folder;
+// WINDOWS-REMNANT
 #[cfg(windows)]
 use super::windows_system_config_toml_file;
 use crate::CONFIG_TOML_FILE;
@@ -33,6 +38,7 @@ use codex_utils_absolute_path::AbsolutePathBuf;
 use pretty_assertions::assert_eq;
 use std::io;
 use std::path::Path;
+// WINDOWS-REMNANT
 #[cfg(windows)]
 use std::path::PathBuf;
 use tempfile::tempdir;

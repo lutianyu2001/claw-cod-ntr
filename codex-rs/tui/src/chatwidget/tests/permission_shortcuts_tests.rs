@@ -15,6 +15,7 @@ async fn permission_shortcuts_reject_ambiguous_control_bindings() {
         let (mut chat, mut events, _ops) = make_chatwidget_manual(/*model_override*/ None).await;
         chat.thread_id = Some(ThreadId::new());
         chat.set_feature_enabled(Feature::GuardianApproval, /*enabled*/ true);
+        // WINDOWS-REMNANT
         #[cfg(target_os = "windows")]
         chat.set_windows_sandbox_mode(Some(WindowsSandboxSetupMode::Unelevated));
         chat.config

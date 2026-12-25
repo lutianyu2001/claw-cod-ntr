@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+
 #![cfg(test)]
 
 //! Verify local voice calls use the selected auth mode and retain their credential lifecycle.
@@ -59,7 +64,12 @@ async fn create_call(client: &Client, config: &Config) -> Result<()> {
         "cwd": config.cwd, "cliVersion": "test", "source": "cli", "turns": [],
     }))?;
     let call = client
-        .create(config, &thread, "offer-sdp".to_string())
+        .create(
+            config,
+            super::CallBackend::Local,
+            &thread,
+            "offer-sdp".to_string(),
+        )
         .await
         .map_err(|error| anyhow::anyhow!("{error:#}"))?;
     assert_eq!(
@@ -260,6 +270,7 @@ async fn local_calls_require_chatgpt_even_with_provider_credentials() -> Result<
 
         config.model_provider = original_provider.clone();
         config.model_provider.requires_openai_auth = false;
+        // WINDOWS-REMNANT
         let (command, args) = if cfg!(windows) {
             ("cmd.exe", vec!["/C".to_string(), format!("echo {KEY_B}")])
         } else {

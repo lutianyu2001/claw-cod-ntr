@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+
 //! Decode Windows Terminal's explicit CSI-u Shift+Enter mapping from console key events.
 //!
 //! Crossterm's Win32 backend delivers `sendInput` as individual keys. Only the complete
@@ -56,6 +61,7 @@ impl<S> WindowsKeySequence<S> {
         }
     }
 
+    // WINDOWS-REMNANT
     #[cfg(windows)]
     pub(super) fn has_buffered_input(&self) -> bool {
         !self.pending.is_empty() || !self.ready.is_empty()

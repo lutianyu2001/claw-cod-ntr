@@ -123,6 +123,7 @@ elif event == "PostToolUse":
                     .expect("serialize rewritten patch"),
             );
             fs::write(&script_path, script).expect("write intercepted patch hook");
+            // WINDOWS-REMNANT
             let python = if cfg!(windows) { "python" } else { "python3" };
             let hooks = json!([{
                 "type": "command", "command": format!("{python} \"{}\"", script_path.display()),
@@ -483,6 +484,7 @@ print(json.dumps({{"hookSpecificOutput": output}}))
             );
             fs::write(&script_path, script).expect("write environment hook");
             fs::write(&log_path, "").expect("initialize environment hook log");
+            // WINDOWS-REMNANT
             let python = if cfg!(windows) { "python" } else { "python3" };
             fs::write(
                 home.join("hooks.json"),

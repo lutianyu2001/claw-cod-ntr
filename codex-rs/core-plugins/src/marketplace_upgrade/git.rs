@@ -377,8 +377,10 @@ mod tests {
             [
                 OsStr::new("-c"),
                 OsStr::new(codex_git_utils::SAFE_BARE_REPOSITORY_CONFIG),
+                // WINDOWS-REMNANT
                 #[cfg(windows)]
                 OsStr::new("-c"),
+                // WINDOWS-REMNANT
                 #[cfg(windows)]
                 OsStr::new("core.longpaths=true"),
             ]

@@ -1,7 +1,8 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: removed the skips for the Wine test environment
+// Modified by Tianyu (Sky) Lu in 2026: removed the skips for the Wine test environment;
+// marked the remaining Windows-only code
 
 use anyhow::Context;
 use anyhow::Result;
@@ -476,6 +477,7 @@ fn install_otel_test_helper(dir: &std::path::Path) -> Result<&'static str> {
         )?;
         "otel-auth"
     };
+    // WINDOWS-REMNANT
     #[cfg(windows)]
     let name = {
         std::fs::write(dir.join("otel-auth.cmd"), "@type headers.json\r\n")?;
@@ -526,6 +528,7 @@ async fn managed_otel_helper_runs_from_its_install_directory() -> Result<()> {
         codex_utils_cargo_bin::write_executable(&decoy, "#!/bin/sh\ntouch decoy-ran\n")?;
         std::fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o644))?;
     }
+    // WINDOWS-REMNANT
     #[cfg(windows)]
     std::fs::write(&decoy, "@echo decoy>decoy-ran")?;
     let (collector, export) = metrics_collector_expecting_helper_headers().await;

@@ -26,6 +26,7 @@ async fn guardian_reviewer_skips_executor_capability_discovery() -> Result<()> {
         })
         .with_config(|config| {
             claude_tools_on(config);
+            // WINDOWS-REMNANT
             #[cfg(windows)]
             config.set_windows_sandbox_enabled(/*value*/ true);
             config.project_doc_max_bytes = 0;

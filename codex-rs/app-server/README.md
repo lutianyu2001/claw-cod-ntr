@@ -128,6 +128,7 @@ The three tables are printed from the protocol's definitions:
 | `account/login/cancel` | `CancelLoginAccountParams` | `CancelLoginAccountResponse` |
 | `account/login/start` | `LoginAccountParams` | `LoginAccountResponse` |
 | `account/logout` | none | `LogoutAccountResponse` |
+| `account/organizationMessages/dismiss` | `DismissOrganizationMessageParams` | `DismissOrganizationMessageResponse` |
 | `account/rateLimitResetCredit/consume` | `ConsumeAccountRateLimitResetCreditParams` | `ConsumeAccountRateLimitResetCreditResponse` |
 | `account/rateLimits/read` | `NullableGetAccountRateLimitsParams` | `GetAccountRateLimitsResponse` |
 | `account/read` | `GetAccountParams` | `GetAccountResponse` |
@@ -137,6 +138,7 @@ The three tables are printed from the protocol's definitions:
 | `account/voiceSettings/read` (experimental) | `NullableAccountVoiceSettingsReadParams` | `AccountVoiceSettingsReadResponse` |
 | `account/voiceSettings/write` (experimental) | `AccountVoiceSettingsWriteParams` | `AccountVoiceSettingsWriteResponse` |
 | `account/workspaceMessages/read` | none | `GetWorkspaceMessagesResponse` |
+| `accountSession/add` (experimental) | `AccountSessionsAddParams` | `AccountSessionsAddResponse` |
 | `accountSession/list` (experimental) | `AccountSessionsListParams` | `AccountSessionsResponse` |
 | `accountSession/switch` (experimental) | `AccountSessionsSwitchParams` | `AccountSessionsSwitchResponse` |
 | `app/installed` | `AppsInstalledParams` | `AppsInstalledResponse` |
@@ -254,6 +256,7 @@ The three tables are printed from the protocol's definitions:
 | `thread/goal/get` | `ThreadGoalGetParams` | `ThreadGoalGetResponse` |
 | `thread/goal/set` | `ThreadGoalSetParams` | `ThreadGoalSetResponse` |
 | `thread/guardianReview` (experimental) | `ThreadGuardianReviewParams` | `ThreadGuardianReviewResponse` |
+| `thread/images/read` (experimental) | `ThreadImageReadParams` | `ThreadImageReadResponse` |
 | `thread/increment_elicitation` (experimental) | `ThreadIncrementElicitationParams` | `ThreadIncrementElicitationResponse` |
 | `thread/inject_items` | `ThreadInjectItemsParams` | `ThreadInjectItemsResponse` |
 | `thread/items/list` | `ThreadItemsListParams` | `ThreadItemsListResponse` |
@@ -378,6 +381,7 @@ the `item/...` requests.
 | `mcpServer/event/stream/notification` (experimental) | `McpServerEventStreamNotification` |
 | `mcpServer/oauthLogin/completed` | `McpServerOauthLoginCompletedNotification` |
 | `mcpServer/startupStatus/updated` | `McpServerStatusUpdatedNotification` |
+| `model/list/changed` | `ModelListChangedNotification` |
 | `model/rerouted` | `ModelReroutedNotification` |
 | `model/safetyBuffering/updated` | `ModelSafetyBufferingUpdatedNotification` |
 | `model/verification` | `ModelVerificationNotification` |
@@ -478,12 +482,46 @@ is rejected.
 has the allocated `path` and `subdirectoriesCreated`, which is false when a
 child failed; the directory and the children already made stay. A retry after
 a lost response can create a second directory.
+An error whose `data.directoryClaimAttempted` is `false` means the server
+never tried to claim a name (it may have created ancestors), so the request
+can be retried; a server that omits the field says nothing about the claim.
+
+## Rejoining a running thread
+
+After a successful `thread/resume`, the reconnecting client gets an
+`item/started` for each unfinished item of the current turn that the response
+lacks, before new live events, with the assistant text streamed so far and
+the latest 20,000 characters of command output. A command still running after
+its turn ended may send output or `item/completed` without an `item/started`.
 
 ## Thread memory summary (experimental)
 
 `thread/memory/read` takes `{threadId}` of a loaded thread and returns
 `{summary}`, from the memory version that thread resolves to. `summary` is
 `null` when memory is off or the summary is missing, unreadable or blank.
+
+## Delivered prompts in turn summaries
+
+`turn/start.toolOutput.kind` is `delegation` for a prompt from another thread,
+`automation` for a scheduled prompt, or `toolResult` for an ordinary result;
+the `functionCallOutput` history item carries the same kind. Omitted or
+`null`, the kind is detected as before.
+
+A delegation or an automation needs a string in `toolOutput.output`:
+`turn/start` rejects a content array for either, even one of `input_text`
+items only. An ordinary tool result can still hold arrays and media. A user
+prompt with images goes in `turn/start.input`.
+
+Either kind can open a turn summary when its text is nonblank and only
+context compaction precedes it. A delivery that steers an active turn has
+`isSteer: true` on its history item, keeps its kind and cannot open the
+summary. Neither field changes the model's input or the authority of the
+output.
+
+Thread previews and the TUI show delegated prompts and the instructions of
+scheduled runs (the TUI labels those “Sent by scheduled task”), and skip
+empty or unrecognized automation prompts. History and turn summaries keep the
+original output.
 
 ## Thread metadata pages (experimental)
 
@@ -495,6 +533,17 @@ client needs the turn's items.
 
 Each record has `turnId`, a nullable `sourceItemId`, `firstSeenOrdinal` and a
 typed `record`; `thread/items/read` with the source item ID gives the details.
+
+A `steerInlineImage` or `generatedImage` record can carry an `imageRef`, with
+the coordinates and optional dimensions that deferred history items have:
+pass them and the thread ID to `thread/images/read` for the pixels. A record
+without one may need an item read. Metadata records never hold image pixels;
+`deferImages` governs the images in the summary's items.
+
+A `fileEdits` record has one patch's paths in order and the working directory
+of the command before it. Only a file's last occurrence carries its net added
+and removed lines, both null for a full revert. Where the counts are missing
+or ambiguous, or the record is larger than its source, read the turn's items.
 
 `thread/metadata/list` with `threadId` pages through the records from the
 newest turn to the oldest, in source order within a turn. `turnId` limits it
@@ -551,11 +600,11 @@ A server that is shutting down rejects new work with `-32600` and
 
 ## Thread read state (experimental)
 
-`thread/read` returns `readState` for a local, persisted, ordinary user
-thread, and `thread/list` returns `readStates`, a map from thread ID to read
+`thread/read` returns `readState` for a local, persisted user thread or
+agent-created chat (`agent_created_thread`), and `thread/list` returns `readStates`, a map from thread ID to read
 state for the page's eligible threads. Null means read state is unavailable;
 a thread missing from the map is ineligible (ephemeral, not yet persisted,
-or not a user thread). Other responses carry none: after start, resume or
+a service thread or another product-owned one). Other responses carry none: after start, resume or
 fork, call `thread/read`.
 
 A read state is `{firstUnread, revision}`. `firstUnread` is null when read,
@@ -570,6 +619,37 @@ not match returns `-32600` with
 
 `thread/readState/changed` goes to every initialized experimental client when
 a read state changes. Refresh the list after reconnecting.
+
+## Deferred images (experimental)
+
+`deferImages: true` on `thread/items/list`, `thread/items/read` or a paginated
+`thread/turns/list` summary lets an `imageRef` replace an inline `url` or
+`result`. File IDs, remote URLs and local paths stay as they are, and images
+stay inline on NFS. A user image at content index 1 can then read:
+
+```json
+{
+  "type": "image",
+  "imageRef": {
+    "turnId": "T1",
+    "itemId": "I1",
+    "index": 1,
+    "width": 384,
+    "height": 256,
+    "sourceKey": "M1:0"
+  }
+}
+```
+
+`width` and `height`, when present, tell how much space to reserve. `index`
+counts all content entries. For an upload, `sourceKey` is the message's
+`clientUserMessageId` and the zero-based position of the image among the
+message's images (`M1:0` is the first image of message `M1`); it is null for
+a generated image and for a message without a client ID.
+
+`thread/images/read` with the thread ID, `turnId`, `itemId`, `index` and,
+when present, `sourceKey` returns the original `url` of an upload or the
+`result` of a generated image (index 0).
 
 ## Guardian circuit-breaker errors
 
@@ -588,6 +668,23 @@ configured provider for new threads and for `model/list` without a
 unknown ID returns `-32600` with `data.type = "modelProviderNotConfigured"`.
 A gateway provider whose credentials cannot be used also returns `-32600`; when
 its settings have changed since the start, the message asks for a restart.
+
+After the first successful `model/list` for the default provider, the server
+sends `model/list/changed` to the initialized clients that have not opted out
+whenever the default provider changes or a refresh changes the list,
+reasoning levels and speeds included; a new ETag alone sends none. The payload
+names the current default provider (`{ "modelProvider": "openai" }`): repeat
+`model/list` for the default list and for that provider's, from the first
+page with the same filters.
+
+## MCP task progress
+
+While a turn waits for an MCP task, `item/mcpToolCall/progress` carries the
+latest `message`; repeated messages are skipped. Its `threadId`, `turnId` and
+`itemId` are those of the item in `item/started`: update that item's status
+in place, and clear it on the item's `item/completed`. On `turn/completed`,
+clear what is left for the turn, since an interrupted turn can end before an
+MCP call sends `item/completed`.
 
 ## MCP App UI
 
@@ -609,10 +706,16 @@ and `thread/started` report it as `thread.daybreakEnabled`. Change it later
 with `thread/metadata/update`. It does not select
 `turn/start.cyberAccessProgram`.
 
-`daybreakProgramPropagationEnrolled: false` on `thread/start` opts the thread
-out of Daybreak propagation, unless a managed requirement enables it.
-`thread.daybreakProgramPropagationEnrolled` reports the live thread's
-enrollment, and null for a thread read from storage.
+With `daybreak_program_propagation` enabled, automatic goal turns use the
+thread's current `daybreakEnabled` setting, also after a restart. A model that
+requires Daybreak gets it without the thread's setting changing; otherwise the
+server selects the program when the setting is unset. Native subagents inherit
+the choice of the turn that spawned them and resolve it for their own model.
+The first turn's `cyberAccessProgram` does not carry over to later goal turns.
+
+`thread.daybreakProgramPropagationEnrolled` reports whether propagation was
+enabled when the live session started, and null for a thread read from
+storage. On `thread/start` the field is ignored.
 
 ## Application network policy
 
@@ -686,14 +789,42 @@ The hosted `codex_apps` server speaks the legacy MCP protocol unless
 lacks the 2026-07-28 protocol. Other MCP servers follow `mcp_2026_07_28`.
 
 `mcpServer/resource/read` takes `target: {connectorId, linkId}` to read from a
-hosted app without tool discovery. A string `linkId` selects that account,
-and `null` asks for access without authentication. `originCallId` with
-`threadId` takes precedence over `target`.
+hosted app without tool discovery. A nonblank `linkId` is forwarded unchanged
+for the plugin service to authorize, and only an explicit `null` asks for
+access without authentication.
+
+`originCallId` with `threadId` makes the runtime verify the call that opened
+the resource, and takes precedence over the caller's routing hints: the
+runtime checks the URI, the current action and the account, then sends the
+verified app and link as a direct target. When that call has no link,
+discovery stays limited to its app. Without an originating call,
+`connectorId` limits reads to that app.
 
 ## Project trust
 
 `thread/start` records no project trust for a directory without a
 project-root marker, a Git checkout or a `.codex` directory.
+
+With `disableImplicitProjectTrust: true` (experimental), `thread/start` is
+rejected, before any trust is granted or the thread created, when the
+effective permissions would grant project trust implicitly. A client that
+prepares a thread while the user types can retry without the flag on
+submission. An older server may ignore the field.
+
+## Isolated dynamic tools (experimental)
+
+For a fresh reviewer, send `thread/start` with `isolatedDynamicTools: true`,
+`ephemeral: true`, `environments: []`, explicit `baseInstructions` and
+`developerInstructions`, only standalone functions in `dynamicTools`, and no
+capability roots. Configured prompt files must load, but their contents and
+local instructions stay out of the model's context. The thread gets no project
+trust. The start fails when a local setting disables managed hooks or a
+required hook cannot run.
+
+The thread keeps its tools and managed hooks for its lifetime, so start one
+for each review. Wait for `isolatedDynamicTools: true` in the response before
+sending evidence with `turn/start`; an older server may ignore the field.
+Such a thread rejects `review/start` and `thread/resume`.
 
 ## Reviews
 
@@ -774,6 +905,21 @@ has to read compressed rollout files.
 `requirements.allowLocal` (true when `requirements` is null). When false,
 `thread/start` fails, as does `thread/resume` of a thread that is not loaded;
 `thread/read` with `includeTurns: true` still shows saved history.
+
+## Workspace announcements
+
+`configRequirements/read` returns the effective `[[workspace_announcements]]`
+entries from managed requirements in `requirements.workspaceAnnouncements`.
+Each entry has a stable `id` and a `message`. The list preserves file order.
+Treat a missing or null list as no configured announcements.
+
+Admins can set `title` and `button_label` independently in `requirements.toml`.
+The response exposes them as `title` and `buttonLabel`. Use the client's default
+text for each missing or null field. `buttonLabel` only sets the text of the
+dismiss button, not its action.
+
+`message` can contain up to 500 Unicode characters. `title` and `button_label`
+can each contain up to 100. All three must be nonblank when provided.
 
 ## Model provider admission
 
@@ -892,6 +1038,8 @@ the plugin and inherits `plugins._default.enabled`; an empty
 disabled at its source stays disabled. `plugin/list`, `plugin/installed`,
 `plugin/read` and `plugin/share/list` report the effective `enabled`;
 `plugin/search` reports `enabled: false`.
+`PluginSummary.installedPath` is the absolute directory of `localVersion` on
+the server's host; it can differ from `source` and is null when unresolved.
 
 `thread/settings/update` and `turn/start` take `disabledPluginIds`, a list of
 `PluginSummary.id` values (`<PLUGIN>@<MARKETPLACE>`). A list replaces the
@@ -929,6 +1077,8 @@ catalog.
 `mcpServer/startupStatus/updated` reports each server's startup state. On
 `ready` or `failed`, `durationMs` is the time that startup attempt took; it
 is null otherwise, and for a reused connection.
+Remote control does not forward these notifications to the ChatGPT iOS and
+Android clients, which can still call `mcpServerStatus/list`.
 
 `mcpServerStatus/list` returns, for an HTTP server, the configured endpoint
 in `httpUrl` and its origin in `httpOrigin`, and for every initialized server
@@ -977,6 +1127,15 @@ saved ChatGPT login, or `notice: null`. A notice names its account and user
 IDs: discard it after an account change, and validate its text and action URL
 before showing it.
 
+## Local realtime calls
+
+For an accepted Live offer, send `thread/realtime/start` with version `v3` and
+the transport
+`{ "type": "existingCall", "callId": "live_…", "useVoiceBackendObserver": true }`.
+The server chooses the observer endpoint and authenticates the connection;
+without the flag, or with `false`, the ordinary observer is used. Only
+embedded and stdio connections can ask for this observer.
+
 ## Selected workspace routing
 
 `account/read` returns `workspaceRouting` (experimental): the selected
@@ -995,14 +1154,27 @@ Requests to the model wait for discovery. `us` and `us_cr` are sent as the
 `x-openai-account-routing-override` header. A required `chatgpt_base_url`
 must have the discovered origin. API-key providers skip discovery.
 
-## Workspace switching (experimental)
+## Saved accounts and workspace switching (experimental)
 
-For a managed ChatGPT login, `accountSession/list` returns an opaque
-`sessionId` and the selected workspace; `refreshWorkspaceMetadata` fetches
-the user's memberships.
+`accountSession/list`, `accountSession/add` and `accountSession/switch` need
+the connection's `experimentalApi` capability. The server applies its
+authentication, membership and account-policy checks and no rollout gate: a
+client with one enforces it where it sends the requests.
 
-`accountSession/switch` takes that `sessionId` and the target workspace's
-`accountId`. The server stops the loaded threads (`thread/closed`), switches,
+For managed ChatGPT logins, `accountSession/list` returns each saved user's
+opaque `sessionId`, display metadata and selected workspace, and
+`activeSessionId`; `refreshWorkspaceMetadata` fetches the active user's
+memberships.
+
+`accountSession/add` with `{}` authorizes a second user in the browser while
+the current one stays active. It returns `loginId` and `authUrl`: wait for
+`account/login/completed` with that login ID and check `success` before
+reading the list again. It never switches users (`switchToAddedAccount: true`
+is rejected), and a duplicate or third user is rejected. API-key,
+external-auth and signed-out sessions cannot add a login.
+
+`accountSession/switch` takes the active login's `sessionId` and the target
+workspace's `accountId`. The server stops the loaded threads (`thread/closed`), switches,
 and sends `account/updated`; when the new workspace's routing cannot be
 validated it goes back to the previous one. Selecting the current workspace
 changes nothing.
@@ -1011,6 +1183,18 @@ With `allowBrowserLogin: true`, a workspace that requires SSO returns
 `loginId` and `authUrl`: open the URL and wait for `account/login/completed`,
 or call `account/login/cancel` to stay. Government workspaces need a
 separate sign-in.
+
+`account/logout` signs out every login.
+
+A desktop client publishes `chatgpt_account_switching` for the active user
+through `experimentalFeature/enablement/set`. The credential file keeps its
+usual format until a second managed ChatGPT login is added; then the active
+credential stays at the root and the other login goes in `other_sessions`.
+An explicit false hides the second login, and the next desktop sign-in or
+refresh writes the active credential alone, while a refresh by the CLI keeps
+both. An older client reads the active credential and may drop the second
+login on refresh. An API-key sign-in replaces the record. Export only the
+active credential to another host.
 
 ## Windows sandbox
 
@@ -1033,30 +1217,42 @@ support process control or custom output caps.
 
 ## Gateway OAuth sign-in
 
-A provider gets its gateway token through browser OAuth or from a command.
+A provider gets its gateway token through browser sign-in, device
+authorization or a command.
 
 A client with its own sign-in UI sets
 `initialize.capabilities.explicitGatewayOauth: true` and calls
 `account/gatewayOAuth/read` on every new connection before any authenticated
 request. Then only `account/gatewayOAuth/login` opens a browser, and requests
 that need sign-in fail at once. The setting holds for the whole process.
-Without the capability (the TUI), the browser opens automatically.
+Without the capability (the TUI), the browser opens automatically, unless the
+provider supports device authorization and the server's environment prefers
+it: the request then fails at once with sign-in instructions. To recover in
+the TUI, start `ccn` with the same provider, sign in and retry; when sign-in
+does not start, run `ccn --no-daemon`, which opens a browser from the current
+terminal even when the shared background server has none.
 
 - `account/gatewayOAuth/read` returns `providerId`, `providerName`,
   `required`, `supportsDeviceAuth`, `status` and `error`, without refreshing
   tokens. `required` says the provider uses gateway OAuth, signed in or not;
   `status` is `notReady` or `succeeded` (credentials are stored, not verified
   against the gateway). With a credential command, `required` is false and
-  `status` null.
+  `status` null. With several sign-ins, `supportsDeviceAuth` is true only
+  when exactly one is outstanding and supports device authorization.
 - `account/gatewayOAuth/login` starts browser authorization. The connection
-  gets `account/gatewayOAuth/changed` with `status: "started"` and `authUrl`,
-  to open in a browser that reaches the server's callback port; the request
-  returns `{"prompt": null}` once the credential is saved.
+  gets `account/gatewayOAuth/changed` with `status: "started"` and `authUrl`
+  for each sign-in, to open in a browser that reaches the server's callback
+  port; the request returns `{"prompt": null}` once every sign-in is complete.
 - With `deviceAuth: true`, login returns a `prompt` with `verificationUrl`,
   `userCode` and `loginId` (or null when the saved credential can be used),
   and `account/gatewayOAuth/changed` with that login ID reports the outcome.
 - One login runs at a time. A provider that needs an OpenAI account needs that
   sign-in first.
+- `account/logout` also clears the selected provider's gateway OAuth session:
+  the saved credentials and this server's cached session. Other running
+  processes may use cached credentials until they reload, refresh or restart.
+  It leaves the provider's configuration and credential commands alone,
+  cancels no stream in progress and revokes nothing at the identity provider.
 - `account/gatewayOAuth/cancel` takes no params, cancels the connection's
   login and returns `{}`; the login request fails. Closing the connection
   does the same.
@@ -1067,6 +1263,38 @@ Without the capability (the TUI), the browser opens automatically.
 Read and login take an optional `modelProvider`
 (`{"modelProvider": "<PROVIDER_ID>"}`); without it they use the current
 provider. An unknown or forbidden provider is an error.
+
+A provider can require several OAuth sign-ins, each with a name and a
+delivery header of its own, as when a gateway checks the caller's work
+account and forwards a separate inference credential:
+
+```toml
+[model_providers.company]
+name = "Company gateway"
+base_url = "https://gateway.example.com/v1"
+model_catalog_url = "https://gateway.example.com/v1/models"
+
+[model_providers.company.gateway_oauth.gateway_sso]
+authorization_url = "https://login.example.com/authorize"
+token_url = "https://login.example.com/token"
+client_id = "codex"
+scopes = ["gateway.access"]
+delivery = { kind = "header", name = "X-Gateway-Authorization" }
+
+[model_providers.company.gateway_oauth.inference]
+authorization_url = "https://inference.example.com/authorize"
+token_url = "https://inference.example.com/token"
+client_id = "codex-inference"
+scopes = ["inference.access"]
+delivery = { kind = "header", name = "Authorization" }
+```
+
+Model discovery and inference send both headers to the same origin and
+reject redirects, so the gateway must be trusted with both tokens. With a
+`usage_url`, name the gateway's sign-in `gateway_sso`: usage requests send
+that credential alone. `succeeded` then means that every credential is
+stored. A new login in that state starts every browser sign-in again; a
+retry of an incomplete login asks only for the missing ones.
 
 To take the token from a command, set
 `[model_providers.<id>.gateway_oauth.credential_export]`: `command`, optional
@@ -1110,12 +1338,19 @@ sign in. It takes one JSON request per line, with no `initialize`:
 Set `model_providers.<id>.usage_url` to the URL of a gateway's
 `GET /v1/usage/me` endpoint. `account/rateLimits/read` then reads that
 provider's usage with the provider's credentials; `threadId` selects a loaded
-thread's provider instead of the default one.
+thread's provider instead of the default one. For a managed `[gateway]` the
+URL is derived, `<base_url>/v1/usage/me`. With named OAuth sign-ins only the
+`gateway_sso` credential is sent; otherwise a custom provider with
+`requires_openai_auth = true` sends the OpenAI API key or ChatGPT login beside
+any gateway credential, so set only a trusted `usage_url`. The built-in
+OpenAI, GCP and Bedrock providers take no `usage_url`.
 
 When the thread's provider has neither `usage_url` nor ChatGPT
-authentication, the request fails with `-32600` and
+authentication, or a managed gateway's derived usage endpoint returns HTTP
+404, the request fails with `-32600` and
 `error.data.reason = "usageUnavailable"`; do not retry without `threadId`,
-which would return another account's limits.
+which would return another account's limits. A 404 from a configured
+`usage_url` and other gateway failures do not carry this reason.
 
 Monthly spend is in `rateLimits.individualLimit` and its
 `rateLimitsByLimitId` entry: `unit` (`"usd"`, or `"credit"` for ChatGPT spend
@@ -1123,6 +1358,15 @@ controls), decimal strings `used` and `limit`, an integer `remainingPercent`
 and `resetsAt` in Unix seconds. An uncapped user has `limit: "unlimited"` and
 `remainingPercent: 100`. `rateLimits.spendControlReached` says whether the
 cap is reached; rounding can show 0% before it is.
+
+## Gateway spend-limit errors
+
+When a gateway rejects inference with HTTP 429,
+`error.type: "usage_limit_reached"` and `error.code: "spend_limit_reached"`,
+the turn fails without a retry. The `error` notification and the failed turn
+carry `codexErrorInfo: "gatewaySpendLimitExceeded"`. Show
+`TurnError.message` as plain text: it is the gateway's own instructions, or a
+default text when the gateway sent none.
 
 ## Item history anchors
 
@@ -1136,8 +1380,9 @@ be in that turn; otherwise the request returns `-32602`. Continue with the
 returned `nextCursor`.
 
 With `"deferOutput": {"commandExecution": true, "mcpToolCall": true}`
-(experimental, needs `turnId`), completed items come without their output
-and with `outputDeferred: true`:
+(experimental; on `thread/items/list` with a `turnId`, or on
+`thread/items/read`), completed items come without their output and with
+`outputDeferred: true`. It can be combined with `deferImages`:
 
 - a command that exited with zero and has output: `aggregatedOutput: null`;
 - an MCP tool call whose result is only plain text blocks:
@@ -1145,8 +1390,8 @@ and with `outputDeferred: true`:
   text that starts with a JSON object, array or Markdown fence stay whole, as
   do those of the built-in `codex_app` server.
 
-`thread/items/read` with the turn and item ID returns the output (for an MCP
-result over 64 KiB, the preview that was saved).
+`thread/items/read` with the turn and item ID and no `deferOutput` returns
+the output (for an MCP result over 64 KiB, the preview that was saved).
 
 ## Model provider configuration
 
@@ -1200,8 +1445,18 @@ base_url = "https://company.example/v1"
 The first ID is the default, a `model_provider` requirement pins one, and
 every ID but `openai` needs its definition in the requirements. Local
 definitions and `openai_base_url` cannot redirect an allowed provider. An empty
-list allows no provider. With a managed `[gateway]`, the enrolled gateway is
-always allowed and is the default; an omitted or empty list allows only it.
+list allows no provider.
+
+With a managed `[gateway]`, the enrolled gateway is always allowed and comes
+first. When MDM enrolls it, the allowed IDs are MDM's and then those of the
+gateway's managed requirements, without duplicates; an omitted or empty list
+adds none, so MDM `[]` with the server's `["openai"]` allows `gateway` and
+`openai`, and with neither adding one only `gateway` is available. To require
+the gateway whatever the server adds, pin `model_provider = "gateway"` in
+MDM. Without a pin, cloud `config.toml` can set a default among the approved
+providers. A saved choice outside the list is left as it is and the enrolled
+gateway is used; explicit requests and resumed threads still need an approved
+provider.
 
 ## GCP provider account
 
@@ -1243,3 +1498,35 @@ exports that depend on it pause until a refresh succeeds.
 
 A required tracestate field such as `otel.tracestate.vendor.tenant` protects
 itself and its ancestors; sibling fields stay writable.
+
+## Gateway workspace announcements
+
+Organization announcements are read from the gateway enrolled in trusted
+requirements:
+
+```toml
+[gateway]
+base_url = "https://gateway.example.com"
+```
+
+The read uses the gateway's management OAuth session, also when inference
+uses an API key or another approved provider, and the application network
+policy must permit `/v1/organization-messages`. A `[config_server]` alone
+leaves ChatGPT workspace headlines as they are.
+
+`account/workspaceMessages/read` includes
+`gateway: { scopeId, dismissedMessageId }` for an enrolled client and
+`gateway: null` otherwise. Announcements never block starting or resuming
+work, also when the gateway is slow or unreachable, and the server never asks
+for an acknowledgment.
+
+Show an announcement as text that can be closed, and call
+`account/organizationMessages/dismiss` with its `scopeId` and `messageId`.
+The dismissal is written to `organization-message-dismissals.json` under the
+server's `CODEX_HOME` and sent nowhere, so clients that share the home share
+it. The scope covers the gateway, the workspace and the signed-in employee.
+A changed announcement has a new ID and shows again, as the current one may
+when the file is missing or damaged.
+
+Load announcements in the background, keep work available on errors, and
+poll only while they are on screen (once a minute, say).

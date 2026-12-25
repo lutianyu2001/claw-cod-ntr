@@ -53,11 +53,9 @@ fn default_max_output_tokens() -> usize {
 
 async fn invocation(arguments: Value) -> ToolInvocation {
     let (session, turn) = make_session_and_context().await;
-    let turn = Arc::new(turn);
     ToolInvocation {
         session: Arc::new(session),
-        step_context: StepContext::for_test(Arc::clone(&turn)),
-        turn,
+        step_context: StepContext::for_test(Arc::new(turn)),
         cancellation_token: tokio_util::sync::CancellationToken::new(),
         tracker: Arc::new(tokio::sync::Mutex::new(
             crate::turn_diff_tracker::TurnDiffTracker::new(),
@@ -222,10 +220,13 @@ fn the_description_carries_the_windows_guidance_of_exec_command() {
         ..Default::default()
     });
     let codex_tools::ToolSpec::Function(exec_command) =
-        crate::tools::handlers::shell_spec::create_exec_command_tool(ExecCommandHandlerOptions {
-            include_windows_shell_guidance: true,
-            ..Default::default()
-        })
+        crate::tools::handlers::shell_spec::create_exec_command_tool(
+            ExecCommandHandlerOptions {
+                include_windows_shell_guidance: true,
+                ..Default::default()
+            },
+            crate::tools::handlers::shell_spec::ShellToolContext::Direct,
+        )
     else {
         panic!("exec_command is a function tool");
     };

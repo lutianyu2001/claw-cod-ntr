@@ -445,7 +445,9 @@ impl AgentHandler {
     ) -> Result<(String, ThreadId), FunctionCallError> {
         let mut arguments = Map::new();
         let subagent = role
-            .and_then(|role| crate::agent::role::resolve_role_config(&invocation.turn.config, role))
+            .and_then(|role| {
+                crate::agent::role::resolve_role_config(&invocation.step_context.turn.config, role)
+            })
             .and_then(role_subagent);
         // As in Claude Code, the skills the subagent names come with the prompt, in full.
         let preloaded = match (role, &subagent) {
@@ -468,7 +470,7 @@ impl AgentHandler {
             .as_deref()
             .filter(|_| self.model_overrides && !fork);
         if let Some(model) = spawn_model(
-            &invocation.turn.config.mod_config.hooks,
+            &invocation.step_context.turn.config.mod_config.hooks,
             requested_model,
             subagent
                 .as_ref()
@@ -486,7 +488,7 @@ impl AgentHandler {
         let default_effort = || {
             takes_default
                 .then(|| {
-                    crate::claude_env::claude_env_lookup(&invocation.turn.config)(
+                    crate::claude_env::claude_env_lookup(&invocation.step_context.turn.config)(
                         "CLAUDE_CODE_SUBAGENT_EFFORT",
                     )
                 })
@@ -551,8 +553,12 @@ impl AgentHandler {
         if self.version == MultiAgentVersion::V2 {
             let task_name = field("task_name")
                 .ok_or_else(|| failed("spawn_agent did not name the new agent"))?;
-            let thread_id =
-                resolve_agent_target(&invocation.session, &invocation.turn, &task_name).await?;
+            let thread_id = resolve_agent_target(
+                &invocation.session,
+                &invocation.step_context.turn,
+                &task_name,
+            )
+            .await?;
             Ok((task_name, thread_id))
         } else {
             let agent_id = field("agent_id")

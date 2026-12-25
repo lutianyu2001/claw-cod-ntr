@@ -22,12 +22,31 @@ fn describe_error(error: &Report) -> (Span<'static>, String) {
     if let Some(unavailable) = error.downcast_ref::<PreviewUnavailable>() {
         let heading = match unavailable {
             PreviewUnavailable::InvalidUtf8 | PreviewUnavailable::Binary => {
-                tr!("No preview available for this file")
+                tr!("No preview available for this file").to_owned()
             }
-            PreviewUnavailable::Windows => tr!("Preview unavailable on Windows"),
+            PreviewUnavailable::Windows => tr!("Preview unavailable on Windows").to_owned(),
+            reason => reason.to_string(),
         };
         return (
             heading.set_style(style::secondary_text_style()),
+            String::new(),
+        );
+    }
+    if let Some(error) = error.downcast_ref::<std::io::Error>()
+        && error.kind() == std::io::ErrorKind::PermissionDenied
+    {
+        return (
+            tr!("Permission denied").set_style(style::status_style(StatusTone::Failure)),
+            tr!("Check your read access, then reopen the link.").to_owned(),
+        );
+    }
+    // WINDOWS-REMNANT
+    #[cfg(windows)]
+    if let Some(reason) =
+        error.downcast_ref::<crate::app_server_session::fs::windows_preview::PreviewError>()
+    {
+        return (
+            reason.to_string().set_style(style::secondary_text_style()),
             String::new(),
         );
     }

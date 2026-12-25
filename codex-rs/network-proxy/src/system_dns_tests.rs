@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+
 use super::*;
 use crate::config::NetworkProxyConfig;
 use crate::connect_policy::TargetCheckedTcpConnector;
@@ -12,6 +17,19 @@ use rama_net::stream::Socket;
 use rama_tcp::client::Request;
 use std::sync::Arc;
 use tokio::net::TcpListener;
+
+// WINDOWS-REMNANT
+#[cfg(windows)]
+#[test]
+fn windows_lookups_do_not_expand_dns_search_suffixes() {
+    for (host, absolute) in [
+        ("blocked", "blocked."),
+        ("blocked.example.com", "blocked.example.com."),
+        ("blocked.example.com.", "blocked.example.com."),
+    ] {
+        assert_eq!(lookup_name(&host.parse().expect("valid domain")), absolute);
+    }
+}
 
 #[tokio::test]
 async fn native_resolution_supports_both_address_families() {

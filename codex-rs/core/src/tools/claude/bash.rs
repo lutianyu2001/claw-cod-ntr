@@ -117,7 +117,10 @@ impl BashHandler {
         git: bash::GitInstructions,
     ) -> Self {
         // What `exec_command` offers in this turn, which `Bash` offers in its own words.
-        let ToolSpec::Function(exec_command) = create_exec_command_tool(options) else {
+        let ToolSpec::Function(exec_command) = create_exec_command_tool(
+            options,
+            crate::tools::handlers::shell_spec::ShellToolContext::Direct,
+        ) else {
             unreachable!("exec_command is a function tool");
         };
         let windows_shell_guidance = options
@@ -267,10 +270,7 @@ impl CoreToolRuntime for BashHandler {
         &self,
         invocation: &ToolInvocation,
     ) -> Result<Option<PathUri>, FunctionCallError> {
-        let environment = selected_executor(
-            &invocation.environments,
-            &invocation.step_context.environments,
-        )?;
+        let environment = selected_executor(&invocation.environments, &invocation.step_context)?;
         if environment.environment().is_remote() {
             return Ok(None);
         }
@@ -483,10 +483,7 @@ impl BashHandler {
             }
             _ => (&self.foreground, BashRun::Foreground),
         };
-        let environment = selected_executor(
-            &invocation.environments,
-            &invocation.step_context.environments,
-        )?;
+        let environment = selected_executor(&invocation.environments, &invocation.step_context)?;
         let tracking = Tracking::for_call(invocation, environment);
         let mut arguments =
             exec_command_arguments(args, run, start_directory(tracking.as_ref()), &self.limits);
