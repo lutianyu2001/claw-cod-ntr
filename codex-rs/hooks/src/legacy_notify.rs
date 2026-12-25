@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+
 use std::ffi::OsString;
 use std::path::Path;
 use std::process::Stdio;
@@ -68,6 +73,7 @@ fn is_computer_use_helper(program: &str) -> bool {
     // Windows can resolve an executable even when its extension is omitted.
     name.eq_ignore_ascii_case("codex-computer-use.exe")
         || name.eq_ignore_ascii_case("codex-computer-use-arm64.exe")
+        // WINDOWS-REMNANT
         || (cfg!(windows)
             && (name.eq_ignore_ascii_case("codex-computer-use")
                 || name.eq_ignore_ascii_case("codex-computer-use-arm64")))
@@ -101,6 +107,7 @@ fn notify_commands(
 ) -> Option<(Command, Option<Command>)> {
     let prepare = |args: &[String], json: String| {
         let mut command = command_from_argv(args, environment.iter().cloned())?;
+        // WINDOWS-REMNANT
         #[cfg(windows)]
         let json = windows_notify_arg(args, json);
         command
@@ -159,6 +166,7 @@ pub(crate) fn notify_hook(argv: Vec<String>, environment: Arc<Vec<(OsString, OsS
     }
 }
 
+// WINDOWS-REMNANT
 #[cfg(windows)]
 fn windows_notify_arg(argv: &[String], json: String) -> String {
     let program = argv[0].to_ascii_lowercase();

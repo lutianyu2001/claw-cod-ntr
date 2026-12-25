@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+
 //! Owns local device streams on the helper worker. Callbacks allocate no buffers and take no locks.
 //! Small callbacks share full queue slots; overload discards stale media and resumes fresh audio.
 //! Capture and actual rendered output carry device timing.
@@ -5,6 +10,11 @@
 
 #[path = "input_channel.rs"]
 mod input_channel;
+
+// WINDOWS-REMNANT
+#[cfg(windows)]
+#[path = "windows_capture_clock.rs"]
+mod windows_capture_clock;
 
 #[path = "audio_sink.rs"]
 mod audio_sink;
@@ -191,6 +201,13 @@ impl Devices {
         processor
             .validate_callback_timing(input_frames, output_frames)
             .map_err(io::Error::other)?;
+        // WASAPI shared event-driven capture requires a zero buffer duration.
+        // WINDOWS-REMNANT
+        #[cfg(windows)]
+        let input_stream_config = cpal::StreamConfig {
+            buffer_size: cpal::BufferSize::Default,
+            ..input_stream_config
+        };
         let input = stream!(
             input_config.sample_format(),
             build_input,
@@ -200,6 +217,21 @@ impl Devices {
             buffers.clone()
         )
         .map_err(|_| io::Error::other("failed to open microphone"))?;
+        // WINDOWS-REMNANT
+        #[cfg(windows)]
+        let input_frames = {
+            // CPAL reports the opened stream's device period in frames.
+            let frames = input
+                .buffer_size()
+                .map_err(|_| io::Error::other("microphone period unavailable"))?;
+            if !(1..=MAX_CALLBACK_FRAMES as u32).contains(&frames) {
+                return Err(io::Error::other("unsupported microphone period"));
+            }
+            processor
+                .validate_callback_timing(frames, output_frames)
+                .map_err(io::Error::other)?;
+            frames
+        };
         let output_stream = stream!(
             output_config.sample_format(),
             build_output,
@@ -392,6 +424,9 @@ where
     let mut origin = None;
     let mut boundary = CaptureBoundary::default();
     let mut capture = FramePacker::default();
+    // WINDOWS-REMNANT
+    #[cfg(windows)]
+    let clock = windows_capture_clock::CaptureClock::new()?;
     device.build_input_stream(
         *config,
         move |data: &[T], info: &cpal::InputCallbackInfo| {
@@ -401,6 +436,12 @@ where
                 return;
             }
             let timestamp = info.timestamp();
+            // WINDOWS-REMNANT
+            #[cfg(windows)]
+            let Some(timestamp) = clock.timestamp(timestamp) else {
+                capture.reset();
+                return;
+            };
             let origin = origin.get_or_insert(timestamp.capture);
             let (Some(callback), Some(captured)) = (
                 timestamp.callback.checked_duration_since(*origin),

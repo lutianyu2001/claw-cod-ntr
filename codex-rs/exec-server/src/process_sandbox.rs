@@ -4,6 +4,7 @@
 // Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
 
 use std::collections::HashMap;
+// WINDOWS-REMNANT
 #[cfg(windows)]
 use std::path::Path;
 use std::sync::Arc;

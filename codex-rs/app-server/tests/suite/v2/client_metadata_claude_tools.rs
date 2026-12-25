@@ -189,6 +189,9 @@ async fn subagents_inherit_spawn_metadata_without_live_parent_updates(
         ],
     ])
     .await;
+    // Spawned agents can submit their first turn before the warmup sends a frame.
+    server.allow_skipping_warmup(/*connection_index*/ 1);
+    server.allow_skipping_warmup(/*connection_index*/ 2);
     let _hold_parent = server.gate_response_event(&parent_wait);
     let release_child = server.gate_response_event(&child_wait);
     let _hold_child_done = server.gate_response_event(&child_done);
@@ -221,6 +224,7 @@ async fn subagents_inherit_spawn_metadata_without_live_parent_updates(
         .await?;
     let ThreadStartResponse { thread, .. } =
         timeout(DEFAULT_READ_TIMEOUT, app_server.read_response(thread_req)).await??;
+    server.wait_for_warmup(/*connection_index*/ 0).await?;
     let turn_req = app_server
         .send_turn_start_request(TurnStartParams {
             thread_id: thread.id.clone(),
@@ -247,11 +251,9 @@ async fn subagents_inherit_spawn_metadata_without_live_parent_updates(
         .await?;
     let TurnStartResponse { turn } =
         timeout(DEFAULT_READ_TIMEOUT, app_server.read_response(turn_req)).await??;
-    let child_first = timeout(
-        DEFAULT_READ_TIMEOUT,
-        server.wait_for_request(/*connection_index*/ 1, /*request_index*/ 1),
-    )
-    .await?;
+    let child_first = server
+        .wait_for_generation(/*connection_index*/ 1, /*generation_index*/ 0)
+        .await?;
 
     let steer_req = app_server
         .send_turn_steer_request(TurnSteerParams {
@@ -273,16 +275,12 @@ async fn subagents_inherit_spawn_metadata_without_live_parent_updates(
     let _: TurnSteerResponse =
         timeout(DEFAULT_READ_TIMEOUT, app_server.read_response(steer_req)).await??;
     release_child.send(()).expect("child response is waiting");
-    let child_next = timeout(
-        DEFAULT_READ_TIMEOUT,
-        server.wait_for_request(/*connection_index*/ 1, /*request_index*/ 2),
-    )
-    .await?;
-    let grandchild = timeout(
-        DEFAULT_READ_TIMEOUT,
-        server.wait_for_request(/*connection_index*/ 2, /*request_index*/ 1),
-    )
-    .await?;
+    let child_next = server
+        .wait_for_generation(/*connection_index*/ 1, /*generation_index*/ 1)
+        .await?;
+    let grandchild = server
+        .wait_for_generation(/*connection_index*/ 2, /*generation_index*/ 0)
+        .await?;
 
     let expected_exclusions = if experimental_raw_events {
         "tools"

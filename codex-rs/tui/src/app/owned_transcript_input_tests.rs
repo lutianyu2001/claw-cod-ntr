@@ -839,6 +839,7 @@ async fn raw_multiline_paste_defers_rendering_and_submits_once() -> Result<()> {
     app.handle_tui_event(&mut tui, &mut server, TuiEvent::Draw)
         .await?;
     let early = screen(&tui);
+    // WINDOWS-REMNANT
     if cfg!(windows) {
         assert_eq!(early, before_draw);
     } else {

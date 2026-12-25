@@ -1,6 +1,6 @@
 ---
-source: core/tests/suite/scenarios_audio_file_tests.rs
-assertion_line: 299
+source: core/tests/suite/scenarios_audio_file_tests_claude_tools.rs
+assertion_line: 279
 expression: snapshot
 ---
 Scenario: File-backed tool audio goes to the main model and its tool-attributed transcript goes to Guardian.
@@ -25,8 +25,8 @@ Scenario: File-backed tool audio goes to the main model and its tool-attributed 
 
 ## Window 2 (after request 2: input diverged at item 00, settings changed (model, parallel_tool_calls, prompt_cache_key, reasoning, text, tools))
 -- request 3 (turn) --
-00:additional_tools/developer (1; hash=c6506734fadf92a6):
-        - namespace/functions; hash=d7873983e38e806e
+00:additional_tools/developer (1; hash=1f346d5887cef47b):
+        - namespace/functions; hash=820d884f3132dc13
           - custom/exec
           - function/wait
 01:message/developer:

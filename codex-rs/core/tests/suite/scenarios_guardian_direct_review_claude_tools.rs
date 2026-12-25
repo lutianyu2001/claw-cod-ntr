@@ -771,6 +771,7 @@ if payload["tool_input"]["command"] != "echo score-seed":
                 ),
             )
             .expect("write gated rewrite hook");
+            // WINDOWS-REMNANT
             let python = if cfg!(windows) { "python" } else { "python3" };
             std::fs::write(
                 home.join("hooks.json"),

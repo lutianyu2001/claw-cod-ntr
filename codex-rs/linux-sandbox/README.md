@@ -10,8 +10,7 @@ The crate builds the `codex-linux-sandbox` executable and exposes its logic as
 
 - `src/linux_run_main.rs`: the stages, through `LinuxSandboxCommand`
 - `src/bwrap.rs`: the bubblewrap arguments
-- `src/seccomp.rs`: `PR_SET_NO_NEW_PRIVS`, the seccomp filters and the legacy
-  Landlock implementation
+- `src/seccomp.rs`: `PR_SET_NO_NEW_PRIVS` and the seccomp filters
 - `tests/suite/`: end-to-end tests
 
 ## Which bwrap runs
@@ -32,8 +31,18 @@ writes, and a managed proxy route uses bubblewrap even when it is set.
 - `--ro-bind / /` makes everything read-only, and `--bind <ROOT> <ROOT>` layers
   the writable roots on top.
 - Protected paths under a writable root (`.git`, its resolved `gitdir:`,
-  `.agents`, `.codex`, `.aws`) are bound read-only again. A symlink in such a
-  path, or its first missing component, gets `/dev/null` mounted on it.
+  `.agents`, `.codex`, `.aws`) are bound read-only again, and the first missing
+  component of such a path is masked. A `deny_read` path that crosses a writable
+  symlink is rejected.
+- For a missing `deny_read` path such as `/etc/kubernetes`, ccn can skip the
+  mask when another user owns the parent and the kernel denies creation there.
+  The parent and its ancestors must be mount points so the command cannot
+  replace the parent by renaming it or moving an ancestor. ccn also checks
+  for other mounts of the same path, which can have different permissions
+  or present a different owner.
+  If the host later creates the path, the running command and its children
+  can read it if host permissions allow. A fresh sandbox checks again and
+  masks the path if it exists.
 - Overlapping entries apply from the least specific path to the most specific:
   with `/repo = write`, `/repo/a = deny`, `/repo/a/b = write`, `/repo/a` is
   denied and `/repo/a/b` writable.

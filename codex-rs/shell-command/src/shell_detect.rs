@@ -41,6 +41,7 @@ impl DetectedShell {
     }
 }
 
+// WINDOWS-REMNANT
 #[cfg(windows)]
 fn is_powershell_exe(path: &std::path::Path) -> bool {
     path.file_name().is_some_and(|name| {
@@ -50,6 +51,7 @@ fn is_powershell_exe(path: &std::path::Path) -> bool {
 
 pub fn detect_shell_type(shell_path: impl AsRef<std::path::Path>) -> Option<ShellType> {
     let shell_path = shell_path.as_ref();
+    // WINDOWS-REMNANT
     #[cfg(windows)]
     if is_powershell_exe(shell_path) {
         return Some(ShellType::PowerShell);
@@ -379,14 +381,17 @@ pub fn get_shell(shell_type: ShellType) -> Option<DetectedShell> {
 }
 
 pub fn default_user_shell() -> DetectedShell {
+    // WINDOWS-REMNANT
     #[cfg(windows)]
     let path = std::env::var_os("CODEX_POWERSHELL_PATH").map(PathBuf::from);
+    // WINDOWS-REMNANT
     #[cfg(not(windows))]
     let path = get_user_shell_path();
     default_user_shell_from_path(path)
 }
 
 // Desktop's bundle lives on a drive. Reject share and device paths before probing them.
+// WINDOWS-REMNANT
 #[cfg(windows)]
 fn is_desktop_powershell_path(path: &std::path::Path) -> bool {
     use std::path::Component;
@@ -401,6 +406,7 @@ fn is_desktop_powershell_path(path: &std::path::Path) -> bool {
 }
 
 // Ask the Windows loader to validate the image without running a shell during discovery.
+// WINDOWS-REMNANT
 #[cfg(windows)]
 fn is_windows_image(path: &std::path::Path) -> bool {
     use std::os::windows::io::AsRawHandle;
@@ -429,6 +435,7 @@ fn is_windows_image(path: &std::path::Path) -> bool {
 pub fn default_user_shell_from_path(user_shell_path: Option<PathBuf>) -> DetectedShell {
     // WINDOWS-REMNANT
     if cfg!(windows) {
+        // WINDOWS-REMNANT
         #[cfg(windows)]
         if let Some(path) = user_shell_path
             && is_desktop_powershell_path(&path)
@@ -465,6 +472,7 @@ mod tests {
     use super::*;
     use pretty_assertions::assert_eq;
 
+    // WINDOWS-REMNANT
     #[cfg(windows)]
     #[test]
     fn windows_shell_tracks_powershell_installation_and_removal() -> anyhow::Result<()> {

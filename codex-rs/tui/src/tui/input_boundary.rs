@@ -34,6 +34,7 @@ impl Drop for TerminalInitializationGuard {
 ///
 /// Partial control sequences remain quarantined; an unresolved boundary fails after one second.
 pub(crate) fn discard_pending_terminal_input() -> Result<()> {
+    // WINDOWS-REMNANT
     #[cfg(any(unix, windows))]
     let _ = crossterm::event::discard_buffered_input()?;
 
@@ -89,9 +90,11 @@ pub(super) fn drain_pending_input(mut focus_events: Option<&mut VecDeque<Event>>
             crossterm::event::discard_buffered_input()?
         };
 
+        // WINDOWS-REMNANT
         #[cfg(windows)]
         let status = crossterm::event::discard_buffered_input()?;
 
+        // WINDOWS-REMNANT
         #[cfg(any(unix, windows))]
         if status != crossterm::event::InputDiscardStatus::Complete {
             continue;

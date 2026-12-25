@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+
 //! Checks which endpoint the shipped harness uses to initialize Statsig.
 
 use anyhow::Result;
@@ -121,6 +126,7 @@ async fn harness_startup_requests_statsig_evaluations() -> Result<()> {
                 "sandbox" => {
                     // Keep managed requirements enabled without depending on a host sandbox.
                     let mut args = vec!["-c", "default_permissions=':danger-full-access'", "sandbox", "--"];
+                    // WINDOWS-REMNANT
                     if cfg!(windows) {
                         args.extend(["powershell.exe", "-Command", "Start-Sleep -Seconds 20"]);
                     } else {
@@ -161,6 +167,10 @@ async fn harness_startup_requests_statsig_evaluations() -> Result<()> {
             let _registration = register.mount_as_scoped(&server).await;
             if mode == "tui-daemon" {
                 request = request.and(body_partial_json(json!({"window_type": "tui"})));
+            } else if endpoint == "/v1/initialize" {
+                request = request.and(body_partial_json(json!({
+                    "user": {"statsigEnvironment": {"tier": "production"}}
+                })));
             }
             let request = request
                 // The SDK test covers handling the response. Reject here to avoid a retry.

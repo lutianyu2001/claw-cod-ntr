@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+
 use crate::network_policy::BlockDecisionAuditEventArgs;
 use crate::network_policy::NetworkDecisionSource;
 use crate::network_policy::NetworkPolicyDecision;
@@ -9,7 +14,8 @@ use crate::runtime::HostBlockDecision;
 use crate::state::BlockedRequest;
 use crate::state::BlockedRequestArgs;
 use crate::state::NetworkProxyState;
-#[cfg(target_os = "macos")]
+// WINDOWS-REMNANT
+#[cfg(any(target_os = "macos", windows))]
 use crate::system_dns::SystemDnsResolver;
 use rama_core::Service;
 use rama_core::error::BoxError;
@@ -86,6 +92,16 @@ impl DialPolicy {
                         .as_str()
                         .trim_end_matches('.')
                         .eq_ignore_ascii_case(b.as_str().trim_end_matches('.')),
+                    // SOCKS5 can encode a literal as a domain. MITM rebuilds the
+                    // authority as an IP. Match only the literal, never a DNS answer.
+                    (Host::Name(name), Host::Address(ip))
+                        if policy.protocol == crate::network_policy::NetworkProtocol::Socks5Tcp =>
+                    {
+                        name.as_str()
+                            .trim_end_matches('.')
+                            .parse::<std::net::Ipv4Addr>()
+                            .is_ok_and(|literal| literal == *ip)
+                    }
                     (a, b) => a == b,
                 }
         })
@@ -123,7 +139,8 @@ where
 
     async fn serve(&self, input: Input) -> Result<Self::Output, Self::Error> {
         let connector = TcpConnector::new();
-        #[cfg(target_os = "macos")]
+        // WINDOWS-REMNANT
+        #[cfg(any(target_os = "macos", windows))]
         let connector = connector.with_dns(SystemDnsResolver);
 
         if input.extensions().get::<ProxyAddress>().is_some() {
@@ -456,6 +473,26 @@ mod tests {
         let approved = admit(Some(Arc::new(|_| async { NetworkDecision::Allow }))).await;
         let other_port = HostWithPort::new(target.host.clone(), addr.port() ^ 1);
         assert!(DialPolicy::for_target(approved.extensions(), &other_port).is_none());
+        let literal = HostWithPort::from(addr);
+        assert!(DialPolicy::for_target(approved.extensions(), &literal).is_none());
+        let name = HostWithPort::new(
+            Host::Name(addr.ip().to_string().parse().unwrap()),
+            addr.port(),
+        );
+        let mut socks = rama_core::extensions::Extensions::new();
+        let request = NetworkPolicyRequest {
+            host: addr.ip().to_string(),
+            ..request
+        };
+        socks.insert(DialPolicy::new(
+            &name,
+            HostAuthorization::Approved,
+            &request,
+        ));
+        assert_eq!(
+            DialPolicy::authorization(&socks, &literal),
+            HostAuthorization::Approved
+        );
         let connector = TargetCheckedTcpConnector::new(state.clone());
         assert!(connector.serve(original).await.is_err());
         assert!(connector.serve(approved).await.is_ok());

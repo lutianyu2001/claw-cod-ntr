@@ -1,10 +1,13 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: removed the skips for the Wine test environment
+// Modified by Tianyu (Sky) Lu in 2026: removed the skips for the Wine test environment;
+// marked the remaining Windows-only code
 
+use super::gateway_auth::gateway_codex;
 use anyhow::Context;
 use anyhow::Result;
+use assert_matches::assert_matches;
 use chrono::Utc;
 use codex_app_server_protocol::ThreadRealtimeItemContent;
 use codex_app_server_protocol::ThreadRealtimeSessionOutcome;
@@ -198,6 +201,42 @@ fn start_params() -> ConversationStartParams {
         transport: None,
         version: None,
     }
+}
+
+#[tokio::test]
+async fn realtime_gateway_auth_requires_webrtc_or_an_existing_call() -> Result<()> {
+    let server = start_mock_server().await;
+    Mock::given(method("GET"))
+        .and(path("/v1/realtime"))
+        .respond_with(ResponseTemplate::new(500))
+        .expect(0)
+        .mount(&server)
+        .await;
+    let test = gateway_codex(
+        &server,
+        "requires_openai_auth = true",
+        "openai_delivery = { kind = 'header', name = 'x-inference-auth' }",
+        CodexAuth::from_api_key("fixture-key"),
+        i64::MAX,
+    )
+    .await?;
+
+    test.codex
+        .submit(Op::RealtimeConversationStart(start_params()))
+        .await?;
+    let message = wait_for_event_match(&test.codex, |event| match event {
+        EventMsg::RealtimeConversationRealtime(RealtimeConversationRealtimeEvent {
+            payload: RealtimeEvent::Error(message),
+        }) => Some(message.clone()),
+        _ => None,
+    })
+    .await;
+    assert_eq!(
+        message,
+        "To use Realtime voice with forwarded credentials, start a WebRTC call or attach to an existing call on your gateway."
+    );
+    server.verify().await;
+    Ok(())
 }
 
 fn expected_realtime_backend_prompt() -> String {
@@ -2065,6 +2104,13 @@ async fn two_existing_calls_on_one_thread_keep_distinct_openings_and_saved_tails
         }
     }).collect()).await;
     let api_server = start_mock_server().await;
+    let model = responses::mount_sse_sequence(
+        &api_server,
+        calls
+            .map(|(id, _)| responses::sse(vec![responses::ev_completed(id)]))
+            .into(),
+    )
+    .await;
     let mut builder = test_codex()
         .with_history_mode(ThreadHistoryMode::Paginated)
         .with_config({
@@ -2084,6 +2130,7 @@ async fn two_existing_calls_on_one_thread_keep_distinct_openings_and_saved_tails
         test.codex
             .submit(Op::RealtimeConversationStart(ConversationStartParams {
                 flush_transcript_tail_on_session_end: true,
+                realtime_start_instructions: Some(format!("Voice instructions for {call_id}")),
                 include_startup_context: false,
                 prompt: None,
                 transport: Some(ConversationStartTransport::ExistingCall {
@@ -2114,6 +2161,20 @@ async fn two_existing_calls_on_one_thread_keep_distinct_openings_and_saved_tails
             _ => None,
         })
         .await;
+        // No turn between calls observes the inactive state.
+        test.submit_turn("Continue").await?;
+        let request = model.requests().pop().expect("model request");
+        let instructions = request
+            .message_input_texts("developer")
+            .into_iter()
+            .rfind(|text| text.starts_with("<realtime_conversation>"));
+        assert_eq!(
+            instructions,
+            Some(format!(
+                "<realtime_conversation>\nVoice instructions for {call_id}\n</realtime_conversation>"
+            ))
+        );
+
         test.codex.submit(Op::RealtimeConversationClose).await?;
         wait_for_event_match(&test.codex, |msg| match msg {
             EventMsg::RealtimeConversationClosed(_) => Some(()),
@@ -4244,6 +4305,7 @@ async fn inbound_handoff_request_starts_turn_and_promotes_its_artifact() -> Resu
     Ok(())
 }
 
+// WINDOWS-REMNANT
 #[cfg(not(target_os = "windows"))]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn realtime_handoff_hook_rejection_has_no_acceptance_receipt() -> Result<()> {
@@ -4315,6 +4377,7 @@ async fn realtime_handoff_history_scenario_inner(
                 };
             }
         });
+    // WINDOWS-REMNANT
     #[cfg(not(target_os = "windows"))]
     {
         builder = builder.with_pre_build_hook(move |home| {
@@ -4642,6 +4705,7 @@ async fn explicit_recovery_dispatches_the_committed_handoff_on_its_receiving_tur
     assert_eq!(
         recovery,
         codex_core::StartIfIdleSubmission::Started {
+            user_item_uuid: None,
             turn_id: turn_id.into(),
             root_turn_id: turn_id.into(),
         }
@@ -5604,12 +5668,10 @@ async fn inbound_handoff_request_updates_realtime_state_during_active_turn(
             text_elements: Vec::new(),
         }]))
         .await?;
-    assert_eq!(
+    assert_matches!(
         steered,
-        TurnInputSubmission::Steered {
-            root_turn_id: turn_id.clone(),
-            turn_id
-        }
+        TurnInputSubmission::Steered { turn_id: actual, root_turn_id: root, user_item_uuid: Some(_) }
+            if actual == turn_id && root == turn_id
     );
     let _ = second_completed_tx.send(());
     second_completion

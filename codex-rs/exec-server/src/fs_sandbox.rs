@@ -3,13 +3,18 @@
 // SPDX-License-Identifier: Apache-2.0
 // Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
 
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::path::Path;
+use std::sync::Arc;
 // WINDOWS-REMNANT
 #[cfg(any(windows, test))]
 use std::time::Duration;
 
 use codex_exec_server_protocol::JSONRPCErrorError;
+use codex_protocol::models::ManagedFileSystemPermissions;
+use codex_protocol::models::PermissionProfile;
+use codex_protocol::permissions::FileSystemAccessMode;
 use codex_protocol::permissions::FileSystemPath;
 use codex_protocol::permissions::FileSystemSpecialPath;
 use codex_sandboxing::SandboxCommand;
@@ -24,11 +29,7 @@ use codex_utils_pty::Command;
 #[cfg(target_os = "macos")]
 use codex_utils_pty::DescriptorPolicy;
 use codex_utils_pty::SpawnFallback;
-// WINDOWS-REMNANT
-#[cfg(any(windows, test))]
 use tokio::io::AsyncBufReadExt;
-// WINDOWS-REMNANT
-#[cfg(any(windows, test))]
 use tokio::io::AsyncReadExt;
 use tokio::io::AsyncWriteExt;
 
@@ -38,6 +39,7 @@ use crate::fs_helper::CODEX_FS_HELPER_ARG1;
 use crate::fs_helper::FsHelperPayload;
 use crate::fs_helper::FsHelperRequest;
 use crate::fs_helper::FsHelperResponse;
+use crate::fs_helper_pool::HelperPool;
 use crate::rpc::internal_error;
 use crate::rpc::invalid_request;
 
@@ -45,19 +47,26 @@ const FS_HELPER_ENV_ALLOWLIST: &[&str] = &["PATH", "TMPDIR", "TMP", "TEMP"];
 // WINDOWS-REMNANT
 #[cfg(any(windows, test))]
 const FS_HELPER_EXIT_TIMEOUT: Duration = Duration::from_secs(/*secs*/ 2);
-// WINDOWS-REMNANT
-#[cfg(any(windows, test))]
 const MAX_FS_HELPER_STDERR_BYTES: u64 = 4096;
 
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub(crate) struct FileSystemSandboxRunner {
+    helpers: Arc<HelperPool>,
+    sandbox_manager: SandboxManager,
     runtime_paths: ExecServerRuntimeOptions,
     helper_env: HashMap<String, String>,
 }
 
 impl FileSystemSandboxRunner {
     pub(crate) fn new(runtime_paths: ExecServerRuntimeOptions) -> Self {
+        let sandbox_manager = SandboxManager::for_file_system_helpers()
+            .with_linux_sandbox_pid_namespace(runtime_paths.linux_sandbox_pid_namespace);
+        #[cfg(target_os = "macos")]
+        let sandbox_manager = sandbox_manager
+            .with_allowed_symlinked_codex_home(runtime_paths.allowed_symlinked_codex_home.clone());
         Self {
+            helpers: Arc::default(),
+            sandbox_manager,
             runtime_paths,
             helper_env: helper_env(),
         }
@@ -69,8 +78,36 @@ impl FileSystemSandboxRunner {
         sandbox: &FileSystemSandboxContext,
         request: FsHelperRequest,
     ) -> Result<FsHelperPayload, JSONRPCErrorError> {
-        let command = self.prepare_command(sandbox).await?;
+        // Use the same read view on cache hits and one-shot fallback. Without writable
+        // binds Bubblewrap need not create missing metadata directories to protect them.
+        let mut view = Cow::Borrowed(sandbox);
+        if cfg!(target_os = "linux")
+            && request.is_read_only()
+            && !sandbox.use_legacy_landlock
+            && can_drop_writable_binds(sandbox).await
+            && let PermissionProfile::Managed {
+                file_system: ManagedFileSystemPermissions::Restricted { entries, .. },
+                ..
+            } = &mut view.to_mut().permissions
+        {
+            for entry in entries {
+                if entry.access.can_write() {
+                    entry.access = FileSystemAccessMode::Read;
+                }
+            }
+        }
+        let command = self.prepare_command(&view).await?;
         let request_json = serde_json::to_vec(&request).map_err(json_error)?;
+        if let Some(response) = self
+            .helpers
+            .try_read(&command, &request, &request_json)
+            .await
+        {
+            return match response {
+                FsHelperResponse::Ok(payload) => Ok(payload),
+                FsHelperResponse::Error(error) => Err(error),
+            };
+        }
         run_command(command, request_json).await
     }
 
@@ -93,12 +130,6 @@ impl FileSystemSandboxRunner {
         sandbox: &FileSystemSandboxContext,
     ) -> Result<SandboxExecRequest, JSONRPCErrorError> {
         let helper = &self.runtime_paths.codex_self_exe;
-        let sandbox_manager = SandboxManager::for_file_system_helpers()
-            .with_linux_sandbox_pid_namespace(self.runtime_paths.linux_sandbox_pid_namespace);
-        #[cfg(target_os = "macos")]
-        let sandbox_manager = sandbox_manager.with_allowed_symlinked_codex_home(
-            self.runtime_paths.allowed_symlinked_codex_home.clone(),
-        );
         let (selection, windows_sandbox_level) =
             crate::sandbox_selection::sandbox_selection(sandbox);
         // Requests use absolute paths. Start at the filesystem root even if the policy cwd was
@@ -154,7 +185,8 @@ impl FileSystemSandboxRunner {
             managed_network: None,
             additional_permissions: None,
         };
-        let mut request = sandbox_manager
+        let mut request = self
+            .sandbox_manager
             .transform(SandboxTransformRequest {
                 command,
                 permissions: &sandbox.permissions,
@@ -188,6 +220,55 @@ impl FileSystemSandboxRunner {
         request.sandbox_override = sandbox.sandbox_override;
         Ok(request)
     }
+}
+
+// Writable binds can reopen a denied subtree, expose host paths under private
+// mounts, or bind a symlink's target instead of its logical name.
+async fn can_drop_writable_binds(sandbox: &FileSystemSandboxContext) -> bool {
+    let policy = sandbox.permissions.file_system_sandbox_policy();
+    if !policy.entries.iter().any(|entry| entry.access.can_write())
+        || policy.entries.iter().any(|entry| {
+            entry.access == FileSystemAccessMode::Deny
+                && !matches!(
+                    entry.path,
+                    FileSystemPath::GlobPattern { .. }
+                        | FileSystemPath::Special {
+                            value: FileSystemSpecialPath::Root
+                        }
+                )
+        })
+    {
+        return false;
+    }
+    let temporary_dirs = crate::EnvironmentInfo::local_temporary_directories();
+    let mut context = sandbox.policy_context();
+    context.temporary_directories = Some(&temporary_dirs);
+    let entries = policy.resolved_entries(&context);
+    tokio::task::spawn_blocking(move || {
+        entries
+            .into_iter()
+            .filter(|(_, access)| access.can_write())
+            .all(|(uri, _)| {
+                let Ok(root) = uri.to_abs_path() else {
+                    return false;
+                };
+                let path = root.as_path();
+                if path == Path::new("/") || path.starts_with("/dev") || path.starts_with("/proc") {
+                    return false;
+                }
+                // Missing metadata grants are common. Check the closest existing ancestor.
+                for ancestor in path.ancestors() {
+                    match ancestor.canonicalize() {
+                        Ok(target) => return target == ancestor,
+                        Err(err) if err.kind() == std::io::ErrorKind::NotFound => continue,
+                        Err(_) => return false,
+                    }
+                }
+                false
+            })
+    })
+    .await
+    .unwrap_or(false)
 }
 
 fn helper_env() -> HashMap<String, String> {
@@ -268,8 +349,6 @@ async fn run_command(
     }
 }
 
-// WINDOWS-REMNANT
-#[cfg(any(windows, test))]
 pub(crate) async fn read_helper_response(
     stdout: impl tokio::io::AsyncRead + Unpin,
 ) -> Result<Vec<u8>, JSONRPCErrorError> {
@@ -286,8 +365,6 @@ pub(crate) async fn read_helper_response(
     Ok(response)
 }
 
-// WINDOWS-REMNANT
-#[cfg(any(windows, test))]
 pub(crate) fn drain_helper_stderr(
     child: &mut Child,
 ) -> tokio::task::JoinHandle<Result<Vec<u8>, std::io::Error>> {
@@ -355,6 +432,7 @@ pub(crate) async fn wait_for_helper_output(
     Ok(output)
 }
 
+#[tracing::instrument(name = "fs.sandbox_spawn", skip_all)]
 pub(crate) fn spawn_command(
     request: SandboxExecRequest,
     stdin: ChildStdin,
@@ -364,6 +442,8 @@ pub(crate) fn spawn_command(
     };
     let mut command = Command::new(program);
     command.args(args);
+    #[cfg(unix)]
+    command.inherit_fds(request.attached_fds.as_slice());
     #[cfg(unix)]
     if let Some(arg0) = request.arg0 {
         command.arg0(arg0);
@@ -754,10 +834,8 @@ mod tests {
             /*codex_linux_sandbox_exe*/ None,
         )
         .expect("runtime paths");
-        let runner = FileSystemSandboxRunner {
-            runtime_paths,
-            helper_env: HashMap::new(),
-        };
+        let mut runner = FileSystemSandboxRunner::new(runtime_paths);
+        runner.helper_env.clear();
         let policy = restricted_policy(vec![
             special_entry(FileSystemSpecialPath::Root, FileSystemAccessMode::Read),
             special_entry(

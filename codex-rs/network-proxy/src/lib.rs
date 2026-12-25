@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: removed Windows support
+// Modified by Tianyu (Sky) Lu in 2026: removed Windows support; marked the remaining Windows-only code
 
 #![deny(clippy::print_stdout, clippy::print_stderr)]
 
@@ -37,9 +37,11 @@ mod secret_substitution;
 mod socket_path;
 mod socks5;
 mod state;
-#[cfg(target_os = "macos")]
+// WINDOWS-REMNANT
+#[cfg(any(target_os = "macos", windows))]
 mod system_dns;
 mod tcp_upstream;
+mod transaction;
 mod upstream;
 
 pub use attribution::PROXY_ATTRIBUTION_TOKEN_ENV_KEY;
@@ -66,9 +68,12 @@ pub use credential_broker::CREDENTIAL_BROKER_ACTIVE_ENV_KEY;
 pub use credential_broker::CredentialAuthMethod;
 pub use credential_broker::CredentialBrokerContext;
 pub use credential_broker::CredentialBrokerEnvironment;
+pub use credential_broker::CredentialFileExtraction;
 pub use credential_broker::CredentialMaskingFailureMode;
 pub use credential_broker::CredentialProviderConfig;
+pub use credential_broker::ProcessOutputChunk;
 pub use credential_broker::ShellStartupCredentials;
+pub use credential_broker::UnmatchedCredential;
 pub use credential_broker::brokered_credential_binding_env_keys;
 pub use credential_broker::brokered_credential_dummy_env_keys;
 pub use credential_broker::brokered_credential_env_keys;
@@ -132,6 +137,7 @@ pub use remote_config::RemoteCredentialBrokerCache;
 pub use remote_config::RemoteCredentialMasking;
 pub use remote_config::RemoteNetworkProxyConfig;
 pub use remote_config::RemoteNetworkProxyLaunchConfig;
+pub use remote_config::RemoteOutputPolicy;
 pub use request_cancellation::NetworkRequestCancellation;
 pub use request_cancellation::NetworkRequestCancellationReason;
 pub use request_disconnect::NetworkRequestDisconnect;
@@ -152,3 +158,4 @@ pub use state::NetworkProxyConstraints;
 pub use state::PartialNetworkProxyConfig;
 pub use state::validate_policy_against_constraints;
 pub use tcp_upstream::TcpUpstreamProxy;
+pub use transaction::HttpTransaction;

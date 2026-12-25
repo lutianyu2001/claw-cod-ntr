@@ -9,6 +9,7 @@ use pretty_assertions::assert_eq;
 
 /// A nested `Bash` call, which stands for `exec_command`, records its metadata although a
 /// hook in another selected environment would deny it.
+// WINDOWS-REMNANT
 #[cfg_attr(windows, ignore = "no Bash on Windows")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn nested_command_metadata_considers_other_selected_environments() -> Result<()> {

@@ -137,7 +137,7 @@ fn session_servers(
     invocation: &ToolInvocation,
     servers: &Arc<Vec<LspServerConfig>>,
 ) -> Arc<LspManager> {
-    let workspace = invocation.turn.config.cwd.as_path();
+    let workspace = invocation.step_context.turn.config.cwd.as_path();
     let held = invocation
         .session
         .services
@@ -155,7 +155,7 @@ fn session_servers(
 /// model, so the model is told of it after its next tool call, as Claude Code tells it with
 /// the next request.
 pub(super) async fn after_tool_call(invocation: &ToolInvocation, edited: &[String]) {
-    let servers = declared_servers(&invocation.turn);
+    let servers = declared_servers(&invocation.step_context.turn);
     if servers.is_empty() {
         return;
     }
@@ -177,7 +177,7 @@ pub(super) async fn after_tool_call(invocation: &ToolInvocation, edited: &[Strin
         );
         crate::hook_runtime::record_additional_contexts(
             &invocation.session,
-            &invocation.turn,
+            &invocation.step_context.turn,
             vec![codex_hooks::HookContext::harness(text)],
         )
         .await;

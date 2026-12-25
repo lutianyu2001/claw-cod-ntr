@@ -375,6 +375,7 @@ async fn interrupt_during_exec_startup_stops_unregistered_command(
                 .expect("set workspace-write profile");
             config.project_doc_max_bytes = 0;
             config.approvals_reviewer = ApprovalsReviewer::User;
+            // WINDOWS-REMNANT
             #[cfg(windows)]
             config.set_windows_sandbox_enabled(/*value*/ true);
         })
@@ -581,6 +582,7 @@ mode = "full"
             // The raw HTTP client has no restricted-token identity for shared Windows ingress.
             config.permissions.windows_sandbox_type = SandboxType::WindowsMxc;
             config.approvals_reviewer = ApprovalsReviewer::User;
+            // WINDOWS-REMNANT
             #[cfg(windows)]
             config.set_windows_sandbox_enabled(/*value*/ true);
         })

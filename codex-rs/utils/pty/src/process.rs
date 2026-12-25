@@ -18,6 +18,7 @@ use anyhow::anyhow;
 #[cfg(not(unix))]
 use portable_pty::MasterPty;
 use portable_pty::PtySize;
+// WINDOWS-REMNANT
 #[cfg(windows)]
 use portable_pty::SlavePty;
 use tokio::sync::Semaphore;
@@ -95,6 +96,7 @@ impl From<TerminalSize> for PtySize {
 }
 
 pub struct PtyHandles {
+    // WINDOWS-REMNANT
     #[cfg(windows)]
     pub _slave: Box<dyn SlavePty + Send>,
     #[cfg(not(unix))]

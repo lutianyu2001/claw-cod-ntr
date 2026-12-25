@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+
 use super::*;
 use crate::protocol::thread_history::build_turns_from_rollout_items;
 use crate::protocol::v2::ThreadItem;
@@ -8,6 +13,7 @@ use codex_protocol::protocol::TurnStartedEvent;
 use codex_rollout::RolloutItem;
 use pretty_assertions::assert_eq;
 use serde_json::json;
+use std::path::PathBuf;
 
 #[test]
 fn read_command_actions_preserve_native_and_foreign_paths() {
@@ -183,4 +189,41 @@ fn guardian_stdin_reviews_preserve_parent_command_history() {
             items.pop();
         }
     }
+}
+
+#[test]
+fn foreign_rename_without_uris_keeps_both_paths() {
+    // WINDOWS-REMNANT
+    let (cwd, from, to) = if cfg!(windows) {
+        ("/work", r"/work\other/file.rs", "/work/other/file.rs")
+    } else {
+        ("C:/work", "C:/work/old.rs", "C:/work/new.rs")
+    };
+    let change = FileUpdateChange {
+        path: from.into(),
+        path_uri: None,
+        kind: PatchChangeKind::Update {
+            move_path: Some(to.into()),
+            move_path_uri: None,
+        },
+        diff: String::new(),
+    };
+    assert_eq!(change.display_paths(Some(Path::new(cwd))), [from, to]);
+}
+
+#[cfg(unix)]
+#[test]
+fn renamed_file_strips_the_exact_display_trailer() {
+    use std::os::unix::ffi::OsStrExt;
+    let path = std::ffi::OsStr::from_bytes(b"dest-\xff");
+    let change = FileChange::Update {
+        unified_diff: "body".into(),
+        move_path: Some(path.into()),
+    };
+    let files = convert_patch_changes(
+        &std::collections::HashMap::from([("a → b", change)]),
+        /*environment_cwd*/ None,
+    );
+    assert_eq!(files[0].diff_body(), "body");
+    assert_eq!(files[0].display_label(/*cwd*/ None), "\"a → b\" → dest-�");
 }

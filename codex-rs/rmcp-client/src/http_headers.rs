@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+
 use std::path::Path;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -59,6 +64,7 @@ impl HttpHeadersProvider {
             anyhow::ensure!(
                 is_absolute_helper_executable(&helper.command),
                 "MCP HTTP headers helper with http_headers_helper_env_vars requires {}",
+                // WINDOWS-REMNANT
                 if cfg!(windows) {
                     "an absolute .exe path on Windows"
                 } else {
@@ -363,6 +369,7 @@ impl HttpClient for HttpHeadersClient {
 fn is_absolute_helper_executable(command: &str) -> bool {
     // Match the literal suffix checked by Rust's Windows process launcher.
     Path::new(command).is_absolute()
+        // WINDOWS-REMNANT
         && (!cfg!(windows)
             || command
                 .rsplit_once('.')

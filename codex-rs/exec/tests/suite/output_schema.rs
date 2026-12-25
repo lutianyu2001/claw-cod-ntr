@@ -5,9 +5,11 @@
 
 #![allow(clippy::unwrap_used)]
 
+// WINDOWS-REMNANT
 #[cfg(not(target_os = "windows"))]
 use core_test_support::responses;
 use core_test_support::test_codex_exec::test_codex_exec;
+// WINDOWS-REMNANT
 #[cfg(not(target_os = "windows"))]
 use serde_json::Value;
 
@@ -46,6 +48,7 @@ fn exec_review_rejects_output_schema() -> anyhow::Result<()> {
     Ok(())
 }
 
+// WINDOWS-REMNANT
 #[cfg(not(target_os = "windows"))]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn exec_includes_output_schema_in_request() -> anyhow::Result<()> {

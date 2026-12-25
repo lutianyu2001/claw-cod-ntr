@@ -1,7 +1,8 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: a hook that rewrites the input without allowing the call
+// Modified by Tianyu (Sky) Lu in 2026: a hook that rewrites the input without allowing the call;
+// marked the remaining Windows-only code
 
 use anyhow::Context;
 use anyhow::Result;
@@ -74,6 +75,7 @@ print(json.dumps({{"hookSpecificOutput": output}}))
             None => "None".to_string(),
         },
     );
+    // WINDOWS-REMNANT
     let python = if cfg!(windows) { "python" } else { "python3" };
     let hooks = serde_json::json!({
         "hooks": {
