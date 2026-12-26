@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: added tests through Claude Code's tool set
+
 use anyhow::Context;
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD as BASE64_STANDARD;
@@ -1039,3 +1044,6 @@ async fn resumed_history_only_emits_resize_notices_for_new_images() -> anyhow::R
 
     Ok(())
 }
+
+#[path = "image_rollout_claude_tools.rs"]
+mod claude_tools;

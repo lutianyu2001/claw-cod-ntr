@@ -1,7 +1,8 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: removed the skips for the Wine test environment
+// Modified by Tianyu (Sky) Lu in 2026: removed the skips for the Wine test environment; added
+// tests through Claude Code's tool set
 
 #![allow(clippy::unwrap_used)]
 
@@ -2062,3 +2063,6 @@ async fn tool_search_matches_dynamic_tools_by_name_description_namespace_and_sch
 
     Ok(())
 }
+
+#[path = "search_tool_claude_tools.rs"]
+mod claude_tools;

@@ -1,7 +1,8 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: removed the skips for the Wine test environment
+// Modified by Tianyu (Sky) Lu in 2026: removed the skips for the Wine test environment; added
+// tests through Claude Code's tool set
 
 //! Deferred MCP resource tools retain catalog text and execute through both discovery surfaces.
 
@@ -406,3 +407,6 @@ async fn resource_helpers_across_server_changes() -> Result<()> {
     test.codex.shutdown_and_wait().await?;
     Ok(())
 }
+
+#[path = "scenarios_mcp_resource_messages_claude_tools.rs"]
+mod claude_tools;

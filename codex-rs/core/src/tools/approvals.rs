@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: give PermissionRequest hooks the input of Claude Code's Bash
+
 //! Central approval policy-stage execution and reviewer routing.
 //! Managed human checkpoints cannot be satisfied by hooks, automated review, or reusable approvals.
 
@@ -625,11 +630,18 @@ impl Session {
         // when a hook allows the action or the session uses automatic review.
         let needs_verdict = ctx.requires_human_approval()
             || (ctx.strict_auto_review && ctx.review_context.encrypted_mcp_call.is_some());
+        let mut permission_request = action.permission_request_payload();
+        if matches!(action, ApprovalAction::ExecCommand { .. }) {
+            crate::tools::claude::bash_permission_request_input(
+                ctx.review_context.turn(),
+                &mut permission_request.tool_input,
+            );
+        }
         let mut resolution = match run_permission_request_hooks(
             self,
             &ctx.review_context,
             &permission_request_run_id,
-            action.permission_request_payload(),
+            permission_request,
             action.hook_environment_id(),
         )
         .await

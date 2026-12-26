@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: added tests through Claude Code's tool set
+
 //! Exercises per-turn timing through real tool dispatch and admission gates.
 //! Channels hold work open and establish overlap without scheduling sleeps.
 
@@ -702,3 +707,6 @@ async fn spawned_child_has_independent_timing_and_parent_wait_is_tools(
     test.codex.shutdown_and_wait().await?;
     Ok(())
 }
+
+#[path = "critical_path_runtime_claude_tools.rs"]
+mod claude_tools;

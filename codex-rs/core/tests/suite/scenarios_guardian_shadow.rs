@@ -1,7 +1,8 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: removed the Wine test environment
+// Modified by Tianyu (Sky) Lu in 2026: removed the Wine test environment; added tests through
+// Claude Code's tool set
 
 //! Exercises persistent shadow approvals and worker context while GV2 controls execution.
 use super::*;
@@ -436,3 +437,6 @@ async fn worker_shadow_sees_root_question_separately_from_user_evidence() -> Res
     insta::assert_snapshot!("worker_root_question", snapshot);
     Ok(())
 }
+
+#[path = "scenarios_guardian_shadow_claude_tools.rs"]
+mod claude_tools;

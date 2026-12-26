@@ -172,6 +172,19 @@ impl<'a> ToolSwap<'a> {
         self.registry.remove(&name)
     }
 
+    /// As `take_named`, with how the Codex tool was shown to the model, for a Claude tool
+    /// that is to be shown the same way (found through tool search where the Codex tool was).
+    pub(crate) fn take_named_with_exposure(
+        &mut self,
+        name: ToolName,
+    ) -> Option<(
+        Arc<dyn CoreToolRuntime>,
+        crate::tools::registry::ToolExposure,
+    )> {
+        let exposure = self.registry.registered_tool(&name)?.exposure;
+        Some((self.registry.remove(&name)?, exposure))
+    }
+
     /// Whether the session's tool policy lets the model use the Codex tool `name`: a Claude
     /// tool that builds its own runtime for a missing Codex tool checks this first, so that
     /// a policy that removes a Codex tool removes its Claude counterpart too.
@@ -188,10 +201,42 @@ impl<'a> ToolSwap<'a> {
         self.registry.add(runtime);
     }
 
+    /// Adds a tool shown to the model as `exposure` says, such as one found through tool
+    /// search.
+    pub(crate) fn add_with_exposure(
+        &mut self,
+        runtime: impl CoreToolRuntime + 'static,
+        exposure: crate::tools::registry::ToolExposure,
+    ) {
+        self.registry.add_with_exposure(runtime, exposure);
+    }
+
     /// Whether the model is offered the tool `name`, such as a Claude tool registered
     /// before the swap.
     pub(crate) fn offers(&self, name: &str) -> bool {
         self.registry.tool(&ToolName::plain(name)).is_some()
+    }
+}
+
+/// Turns the input a `PermissionRequest` hook is given for a command into `Bash`'s own,
+/// when the model is offered Claude Code's tools: leaving the sandbox is that tool's
+/// `dangerouslyDisableSandbox`, as in the call's `PreToolUse`, in place of Codex's
+/// `sandbox_permissions`. With the Claude tool set off the input stays Codex's.
+pub(crate) fn bash_permission_request_input(
+    turn_context: &TurnContext,
+    tool_input: &mut serde_json::Value,
+) {
+    if !enabled(turn_context) {
+        return;
+    }
+    let Some(input) = tool_input.as_object_mut() else {
+        return;
+    };
+    if input.remove("sandbox_permissions").is_some() {
+        input.insert(
+            "dangerouslyDisableSandbox".to_string(),
+            serde_json::Value::Bool(true),
+        );
     }
 }
 

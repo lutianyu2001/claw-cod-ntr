@@ -1,7 +1,8 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; added tests through
+// Claude Code's tool set
 
 //! Exercises approval scope across a sandbox denial reported by a fake executor.
 
@@ -480,3 +481,6 @@ async fn permission_hook_reviews_the_escalated_action() -> Result<()> {
     assert_eq!(starts, 2);
     Ok(())
 }
+
+#[path = "guardian_sandbox_retry_claude_tools.rs"]
+mod claude_tools;

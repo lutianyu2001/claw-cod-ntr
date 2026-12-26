@@ -5,6 +5,7 @@
 
 use super::*;
 use core_test_support::claude_tools::claude_tools_on;
+use core_test_support::claude_tools::ev_claude_tool_call;
 use core_test_support::skip_if_no_network;
 use pretty_assertions::assert_eq;
 use serde_json::json;
@@ -464,5 +465,230 @@ async fn astra_async_compaction_preserves_exec_catalog(change: ExecCatalogRefres
             && compaction < exec_positions[1]
             && exec_positions[1] < user
     );
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn persistent_cost_budget_includes_native_workers_and_renews() -> Result<()> {
+    core_test_support::skip_if_claude_compat_off!(Ok(()));
+    skip_if_no_network!(Ok(()));
+    let server = start_mock_server().await;
+    let test = super::super::current_time_reminder::with_sleep_clock(test_codex())
+        .with_config(claude_tools_on)
+        .with_config(|config| {
+            configure_scenario_catalog(config);
+            config
+                .features
+                .enable(Feature::Collab)
+                .expect("enable agents");
+            config
+                .features
+                .enable(Feature::MultiAgentV2)
+                .expect("enable native V2");
+            config.model_reasoning_effort = None;
+            let model = config
+                .model_catalog
+                .as_mut()
+                .expect("catalog")
+                .models
+                .iter_mut()
+                .find(|model| Some(&model.slug) == config.model.as_ref())
+                .expect("test model");
+            model.default_reasoning_level = Some(ReasoningEffort::Persistent);
+            model.tool_mode = Some(ToolMode::Direct);
+            let messages = model.model_messages.get_or_insert_default();
+            messages.persistent_instructions = Some("Check the balance.".into());
+            messages.persistent_cost_budget = Some(
+                serde_json::from_value(json!({
+                    "initial_budget": 100_000,
+                    "cost_per_second": 0.5,
+                    "cost_per_prefill_token": 0.1,
+                    "cost_per_decode_token": 0.2,
+                    "refresh_interval_seconds": 43_200,
+                }))
+                .expect("cost budget"),
+            );
+        })
+        .build_with_auto_env(&server)
+        .await?;
+    let mut root = ev_completed_with_tokens("root", /*total_tokens*/ 1_010);
+    root["response"]["usage"]["input_tokens"] = json!(1_000);
+    root["response"]["usage"]["output_tokens"] = json!(10);
+    let mut worker = ev_completed_with_tokens("worker", /*total_tokens*/ 90);
+    worker["response"]["usage"]["input_tokens"] = json!(40);
+    worker["response"]["usage"]["output_tokens"] = json!(50);
+    let mut check = ev_completed_with_tokens("check", /*total_tokens*/ 100);
+    check["response"]["usage"]["input_tokens_details"] = json!({"cached_tokens": 25});
+    let sleep = |id: &str, seconds: u64, usage| {
+        let args = json!({"duration_ms": seconds * 1000});
+        sse(vec![
+            ev_function_call_with_namespace(id, "clock", "sleep", &args.to_string()),
+            usage,
+        ])
+    };
+    let requests = mount_sse_sequence(
+        &server,
+        vec![
+            sleep("root", /*seconds*/ 60, root),
+            sse(vec![
+                ev_claude_tool_call(
+                    "spawn",
+                    "Agent",
+                    &json!({
+                        "description": "worker",
+                        "name": "worker",
+                        "prompt": "Check the report.",
+                        "run_in_background": true
+                    }),
+                ),
+                ev_function_call_with_namespace("wait", "collaboration", "wait_agent", "{}"),
+                ev_completed("spawn"),
+            ]),
+            sleep("worker", /*seconds*/ 60, worker),
+            sse(vec![ev_assistant_message("report", "Done."), check]),
+            sleep("renew", 43_200 - 120, ev_completed("renew")),
+            sse(vec![ev_completed("done")]),
+            sse(vec![ev_completed("late")]),
+        ],
+    )
+    .await;
+    let mut children = test.thread_manager.subscribe_thread_created();
+    test.submit_text_turn(
+        "Wait a minute, delegate the report check, then wait until twelve hours have elapsed.",
+    )
+    .await?;
+    // A delayed assignment from an older root turn must not pick up the latest balance.
+    let worker_id = children.recv().await?;
+    let worker = test.thread_manager.get_thread(worker_id).await?;
+    wait_for_event(&worker, |event| matches!(event, EventMsg::TurnComplete(_))).await;
+    let late = TurnInputRequest::user_input(vec![text("Finish the earlier task.")]).on_start(
+        codex_core::TurnStartOptions {
+            parent_turn_id: Some("previous-parent".into()),
+            root_turn_id: Some("previous-root".into()),
+            ..Default::default()
+        },
+    );
+    worker.start_or_steer_turn(late).await?;
+    wait_for_event(&worker, |event| matches!(event, EventMsg::TurnComplete(_))).await;
+    let mut requests = requests.requests();
+    let root_id = test.session_configured.thread_id.to_string();
+    requests
+        .sort_by_key(|request| request.header("thread-id").as_deref() != Some(root_id.as_str()));
+    // Two minutes cost 60 for time, 12 for 60 decoded tokens and 7.5 for 75 uncached input tokens.
+    insta::assert_snapshot!(context_snapshot::format_request_history_snapshot(
+        "Root and worker share one balance and each gets a free opening prompt. The root renews after twelve hours.",
+        &requests,
+        &ContextSnapshotOptions::default().rewrite_known_segments(),
+    ));
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn environment_status_flapping() -> Result<()> {
+    core_test_support::skip_if_claude_compat_off!(Ok(()));
+    use core_test_support::responses::ev_function_call;
+
+    skip_if_no_network!(Ok(()));
+    let server = start_mock_server().await;
+    let test = test_codex()
+        .with_config(claude_tools_on)
+        .with_config(|config| {
+            configure_scenario_catalog(config);
+            config.include_environment_context_time = false;
+            for feature in [
+                Feature::TruthfulEnvironmentStatus,
+                Feature::DeferredExecutor,
+            ] {
+                assert!(config.features.enable(feature).is_ok());
+            }
+            for feature in [Feature::CodeMode, Feature::CodeModeOnly, Feature::ShellTool] {
+                assert!(config.features.disable(feature).is_ok());
+            }
+        })
+        .with_model_info_override("gpt-5.5", |model| model.defer_environment_context = false)
+        .with_workspace_setup(|cwd, fs| async move {
+            fs.write_file(
+                &executor_path_uri(cwd.join("preview.png"))?,
+                BASE64_STANDARD.decode(ONE_PIXEL_PNG_BASE64)?,
+                Default::default(),
+                /*sandbox*/ None,
+            )
+            .await?;
+            Ok(())
+        })
+        .build_with_auto_env(&server)
+        .await?;
+
+    let mut pending = test.executor_environment().selection().clone();
+    pending.config = EnvironmentConfigState::Pending;
+    // Match the permission profile used by submit_turn_with_environments.
+    let mut ready = environment_config_for_selection(&test.config, &pending);
+    ready.permission_profile = PermissionProfileSnapshot::legacy(PermissionProfile::Disabled);
+
+    let wait_args = json!({"environment_id": pending.environment_id}).to_string();
+    // `Read` shows the image and takes an absolute path.
+    let preview_path = test
+        .workspace_path_uri("preview.png")?
+        .inferred_native_path_string();
+    let preview = |id: &str| {
+        sse(vec![
+            ev_claude_tool_call(id, "Read", &json!({ "file_path": preview_path })),
+            ev_completed(id),
+        ])
+    };
+    let replies = (1..=2)
+        .flat_map(|turn| {
+            let wait_id = format!("wait-{turn}");
+            [
+                preview(&format!("pending-{turn}")),
+                sse(vec![
+                    ev_function_call(&wait_id, "wait_for_environment", &wait_args),
+                    ev_completed(&wait_id),
+                ]),
+                preview(&format!("ready-{turn}")),
+                sse(vec![ev_completed(&format!("done-{turn}"))]),
+            ]
+        })
+        .collect();
+    let mock = mount_sse_sequence(&server, replies).await;
+
+    for _ in 0..2 {
+        // Only finish startup once the model has seen the pending tool result.
+        let pending_result = mock.requests().len() + 1;
+        tokio::try_join!(
+            test.submit_turn_with_environments("Show me the preview.", Some(vec![pending.clone()])),
+            async {
+                tokio::time::timeout(
+                    Duration::from_secs(/*secs*/ 10),
+                    mock.wait_for_request(pending_result),
+                )
+                .await?;
+                test.codex
+                    .environment_ready(&pending, ready.clone())
+                    .await?;
+                Ok::<(), anyhow::Error>(())
+            }
+        )?;
+    }
+
+    let requests = mock.requests();
+    assert_eq!(requests.len(), 8);
+    let labels = ["pending", "first attempt", "ready", "retry"];
+    let entries = requests
+        .iter()
+        .zip(labels.into_iter().cycle())
+        .map(|(request, label)| SnapshotEntry::captured(request).labeled(label))
+        .collect::<Vec<_>>();
+    let snapshot = context_snapshot::format_context_snapshot(
+        "One workspace goes pending → ready → pending → ready. Each turn retries the same image after waiting for startup.",
+        &entries,
+        &ContextSnapshotOptions::default()
+            .rewrite_known_segments()
+            .preserve_environment_context()
+            .normalize_environment_id(&pending.environment_id),
+    )
+    .replace(&format!("`{}`", pending.environment_id), "`<ENVIRONMENT>`")
+    .replace(&preview_path, "<CWD>/preview.png");
+    insta::assert_snapshot!(snapshot);
     Ok(())
 }

@@ -493,6 +493,117 @@ async fn search_mcp_respects_explicit_apps_policy() -> anyhow::Result<()> {
     Ok(())
 }
 
+/// `ListMcpResourcesTool` and `ReadMcpResourceTool` stand for Codex's two resource tools
+/// where those are: direct, or found through tool search for a model that defers them into
+/// the `mcp_utils` namespace. `list_mcp_resource_templates`, which has no Claude tool,
+/// stays Codex's.
+#[tokio::test]
+async fn code_mode_tool_search_respects_exclusions_and_requires_deferred_tools() {
+    core_test_support::skip_if_claude_compat_off!();
+    for (exclude_functions, deferred_server_tools, deferred_resource_tools) in [
+        (true, true, true),
+        (false, false, false),
+        (false, false, true),
+    ] {
+        let plan = probe_with(
+            |turn| {
+                update_config(turn, |config| {
+                    config.experimental_request_user_input_enabled = false;
+                    if exclude_functions {
+                        config.code_mode.excluded_tool_namespaces = vec!["functions".to_string()];
+                    }
+                });
+                set_features(
+                    turn,
+                    &[
+                        Feature::CodeMode,
+                        Feature::CodeModeOnly,
+                        Feature::CodeModeToolSearch,
+                    ],
+                );
+                set_feature(turn, Feature::Collab, /*enabled*/ false);
+                update_turn_settings_for_test(turn, |settings| {
+                    let model = Arc::make_mut(&mut settings.model_info);
+                    model.supports_search_tool = true;
+                    if deferred_resource_tools {
+                        model
+                            .experimental_supported_tools
+                            .push("deferred_mcp_resource_tools".to_string());
+                    }
+                });
+            },
+            ToolPlanInputs {
+                tool_runtimes: if deferred_server_tools {
+                    vec![mcp_runtime(
+                        "searchable",
+                        "mcp__searchable",
+                        "lookup",
+                        ToolExposure::Deferred,
+                    )]
+                } else {
+                    Vec::new()
+                },
+                ..ToolPlanInputs::default()
+            },
+        )
+        .await;
+
+        let has_tool_search = deferred_server_tools || deferred_resource_tools;
+        let has_nested_tool_search = has_tool_search && !exclude_functions;
+        for (name, claude) in [
+            (
+                "list_mcp_resources",
+                Some(codex_claude_compat::tools::mcp_resources::LIST_MCP_RESOURCES),
+            ),
+            ("list_mcp_resource_templates", None),
+            (
+                "read_mcp_resource",
+                Some(codex_claude_compat::tools::mcp_resources::READ_MCP_RESOURCE),
+            ),
+        ] {
+            let plain = ToolName::plain(name);
+            let namespaced = ToolName::namespaced("mcp_utils", name);
+            let exposure = if deferred_resource_tools {
+                ToolExposure::Deferred
+            } else {
+                ToolExposure::Direct
+            };
+            match claude {
+                Some(claude) => {
+                    assert_eq!(plan.exposure(claude), exposure);
+                    plan.assert_registered_lacks(&[&plain.to_string(), &namespaced.to_string()]);
+                }
+                None => {
+                    let (registered, absent) = if deferred_resource_tools {
+                        (namespaced, plain)
+                    } else {
+                        (plain, namespaced)
+                    };
+                    assert_eq!(plan.exposure(&registered.to_string()), exposure);
+                    plan.assert_registered_lacks(&[&absent.to_string()]);
+                }
+            }
+        }
+        assert_eq!(
+            plan.code_mode_tool_names.contains_key("tool_search"),
+            has_nested_tool_search,
+        );
+        assert_eq!(
+            plan.registered_names
+                .iter()
+                .any(|name| name == "tool_search"),
+            has_tool_search,
+        );
+        let ToolSpec::Freeform(exec) = plan.visible_spec(codex_code_mode::PUBLIC_TOOL_NAME) else {
+            panic!("expected code mode exec tool");
+        };
+        assert_eq!(
+            exec.description.contains("await tools.tool_search("),
+            has_nested_tool_search,
+        );
+    }
+}
+
 /// Turns on Claude Code's tool set in the turn's configuration.
 fn claude_tools_on(turn: &mut TurnContext) {
     update_config(turn, |config| config.mod_config.claude.tools = true);
@@ -503,6 +614,21 @@ async fn make_session_and_context() -> (crate::session::session::Session, TurnCo
     let (session, mut turn) = super::make_session_and_context().await;
     claude_tools_on(&mut turn);
     (session, turn)
+}
+
+/// `super::probe_with` with Claude Code's tool set on.
+async fn probe_with(
+    configure_turn: impl FnOnce(&mut TurnContext),
+    inputs: ToolPlanInputs,
+) -> ToolPlanProbe {
+    super::probe_with(
+        |turn| {
+            claude_tools_on(turn);
+            configure_turn(turn);
+        },
+        inputs,
+    )
+    .await
 }
 
 /// `super::probe` with Claude Code's tool set on.

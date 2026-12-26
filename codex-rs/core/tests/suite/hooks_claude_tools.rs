@@ -311,3 +311,104 @@ if {deny_flag}:
     }
     Ok(())
 }
+
+/// A background `Agent`, which stands for `spawn_agent`: the input its first turn was started
+/// with is still pending after a hook of that turn was cancelled, and the next turn sends it.
+#[test_case::test_case(false; "cancel before sending")]
+#[test_case::test_case(true; "cancel after the provider responds")]
+#[tokio::test]
+async fn cancelled_hook_keeps_the_childs_pending_input(after_send: bool) -> Result<()> {
+    core_test_support::skip_if_claude_compat_off!(Ok(()));
+    skip_if_no_network!(Ok(()));
+    const SPAWN_ID: &str = "resp_11111111111111111111111111111111";
+    let server = start_mock_server().await;
+    let spawn = sse(vec![
+        ev_response_created(SPAWN_ID),
+        // A background agent, so that the parent's turn goes on while the child is held.
+        core_test_support::claude_tools::ev_claude_tool_call(
+            "spawn-worker",
+            "Agent",
+            &json!({
+                "description": "worker",
+                "name": "worker",
+                "prompt": "Review the change.",
+                "run_in_background": true,
+            }),
+        ),
+        ev_completed(SPAWN_ID),
+    ]);
+    let mut bodies = vec![spawn, responses::sse_completed("resp_parent")];
+    if after_send {
+        bodies.push(responses::sse_completed("resp_interrupted"));
+    }
+    bodies.push(responses::sse_completed("resp_child"));
+    let requests = mount_sse_sequence(&server, bodies).await;
+    let gate = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+    let port = gate.local_addr()?.port();
+    let test = test_codex()
+        .with_pre_build_hook(move |home| {
+            let block_when = |condition: &str| {
+                let command = format!(
+                    r#"python3 -c 'import json, socket, sys; json.load(sys.stdin).{condition} and socket.create_connection(("127.0.0.1", {port})).recv(1)'"#
+                );
+                json!([{"hooks": [{"type": "command", "command": command, "async": false}]}])
+            };
+            let hooks = json!({"hooks": {
+                "PreModelRequest": block_when(r#"get("agent_id")"#),
+                "PostModelRequest": block_when(r#"get("response_id") == "resp_interrupted""#),
+            }});
+            fs::write(home.join("hooks.json"), hooks.to_string()).expect("write hook config");
+        })
+        .with_model_info_override("test-gpt-5.1-codex", |model| {
+            model.multi_agent_version = Some(MultiAgentVersion::V2);
+        })
+        .with_config(move |config| {
+            claude_tools_on(config);
+            trust_discovered_hooks(config);
+            config.model_provider.include_internal_metadata = true;
+            for feature in [Feature::Collab, Feature::MultiAgentV2] {
+                config.features.enable(feature).expect("enable multi-agent");
+            }
+            config.response_process_mode = ResponseProcessMode::AfterCompleteResponse;
+            config
+                .features
+                .disable(Feature::WakeOnAgentMessages)
+                .expect("queue reports");
+        })
+        // The socket-gated command hooks execute on the host.
+        .build(&server)
+        .await?;
+    let mut created = test.thread_manager.subscribe_thread_created();
+    test.submit_turn("Spawn a worker.").await?;
+    let child_id = timeout(Duration::from_secs(10), created.recv()).await??;
+    let child = test.thread_manager.get_thread(child_id).await?;
+    // The child is held in PreModelRequest until the parent has sent its follow-up.
+    timeout(
+        Duration::from_secs(10),
+        requests.wait_for_request(/*index*/ 1),
+    )
+    .await?;
+    if after_send {
+        drop(timeout(Duration::from_secs(10), gate.accept()).await??);
+    }
+    let (held_hook, _) = timeout(Duration::from_secs(10), gate.accept()).await??;
+    child.submit(Op::Interrupt).await?;
+    wait_for_event(&child, |event| matches!(event, EventMsg::TurnAborted(_))).await;
+    drop(held_hook);
+    assert_eq!(requests.requests().len(), if after_send { 3 } else { 2 });
+
+    child
+        .start_turn_if_idle(TurnInputRequest::user_input(vec![UserInput::Text {
+            text: "Continue the review.".into(),
+            text_elements: Vec::new(),
+        }]))
+        .await?;
+    drop(timeout(Duration::from_secs(10), gate.accept()).await??);
+    wait_for_successful_turn(&child).await;
+    let request = requests.last_request().expect("resumed child request");
+    assert_eq!(request.inputs_of_type("agent_message").len(), 1);
+    responses::assert_predecessors(&request.body_json(), Some(&[SPAWN_ID]))?;
+    child.shutdown_and_wait().await?;
+    test.codex.shutdown_and_wait().await?;
+    Ok(())
+}

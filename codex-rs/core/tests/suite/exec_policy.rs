@@ -1,7 +1,8 @@
 // SPDX-FileCopyrightText: Copyright 2025 OpenAI
 // SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code
+// Modified by Tianyu (Sky) Lu in 2026: marked the remaining Windows-only code; added tests through
+// Claude Code's tool set
 
 #![allow(clippy::unwrap_used)]
 
@@ -1295,3 +1296,6 @@ async fn unified_exec_whitespace_script_with_collaboration_mode_does_not_panic()
 
     Ok(())
 }
+
+#[path = "exec_policy_claude_tools.rs"]
+mod claude_tools;

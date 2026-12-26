@@ -7,12 +7,14 @@ use super::*;
 use core_test_support::claude_tools::claude_tools_on;
 use pretty_assertions::assert_eq;
 
-#[test_case::test_case(None, true, true; "runtime_structured")]
-#[test_case::test_case(None, false, false; "runtime_legacy")]
-#[test_case::test_case(Some(true), false, true; "model_enables")]
-#[test_case::test_case(Some(false), true, false; "model_disables")]
+#[test_case::test_case(ToolMode::CodeModeOnly, None, true, true; "runtime_structured")]
+#[test_case::test_case(ToolMode::CodeModeOnly, None, false, false; "runtime_legacy")]
+#[test_case::test_case(ToolMode::CodeModeOnly, Some(true), false, true; "model_enables")]
+#[test_case::test_case(ToolMode::CodeModeOnly, Some(false), true, false; "model_disables")]
+#[test_case::test_case(ToolMode::CodeMode, None, false, false; "with_direct_tools")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn code_mode_all_tools_schema(
+    tool_mode: ToolMode,
     model_override: Option<bool>,
     runtime_feature: bool,
     structured: bool,
@@ -34,10 +36,6 @@ async fn code_mode_all_tools_schema(
                     .expect("enable structured tool catalog");
             }
             config
-                .features
-                .enable(Feature::CodeModeOnly)
-                .expect("enable Code Mode Only");
-            config
                 .mcp_servers
                 .set(HashMap::from([(
                     "catalog".to_string(),
@@ -55,9 +53,12 @@ async fn code_mode_all_tools_schema(
         })
         .with_model_info_override("gpt-5.5", move |model| {
             model.code_mode_all_tools_schema = model_override;
-            model.tool_mode = Some(ToolMode::CodeModeOnly);
+            model.tool_mode = Some(tool_mode);
             model.model_messages.as_mut().expect("model messages").tools = Some(
                 serde_json::from_value(json!({
+                    "functions_namespace_functions_description_prefixes": {
+                        "exec_command": "Shell guidance."
+                    },
                     "indirect_description_prefixes": {
                         "mcp_servers": {"catalog": "Use for catalog checks."}
                     }
@@ -92,7 +93,7 @@ text({echo: (await tools[echo.name]({message: "catalog works"})).structuredConte
         ],
     )
     .await;
-    test.submit_turn("Inspect the image, patch, and echo tools, then call echo.")
+    test.submit_turn("Inspect the shell, image, patch, and echo tools, then call echo.")
         .await?;
     let requests = mock.requests();
     assert_eq!(requests.len(), 2);
@@ -138,9 +139,8 @@ text({echo: (await tools[echo.name]({message: "catalog works"})).structuredConte
         assert!(signature.contains("old_string"), "{signature}");
     }
     let body = requests[0].body_json();
-    let exec = body["tools"]
-        .as_array()
-        .expect("request tools array")
+    let tools = body["tools"].as_array().expect("request tools array");
+    let exec = tools
         .iter()
         .find(|tool| tool["name"] == "exec")
         .expect("exec tool definition")["description"]

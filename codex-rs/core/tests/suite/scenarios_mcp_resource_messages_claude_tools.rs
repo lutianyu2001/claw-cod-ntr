@@ -1,0 +1,378 @@
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+
+//! Upstream's tests of this module, run with Claude Code's tool set on.
+
+use super::*;
+use core_test_support::claude_tools::claude_tools_on;
+use pretty_assertions::assert_eq;
+use serde_json::json;
+
+#[test_case::test_case(ToolMode::Direct; "direct")]
+#[test_case::test_case(ToolMode::CodeModeOnly; "code_mode")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn mcp_resource_messages(tool_mode: ToolMode) -> Result<()> {
+    core_test_support::skip_if_claude_compat_off!(Ok(()));
+    skip_if_no_network!(Ok(()));
+    let server = responses::start_mock_server().await;
+    let command = remote_aware_stdio_server_bin()?;
+    let calls = [
+        ("ListMcpResourcesTool", r#"{"server":"resources"}"#),
+        ("list_mcp_resource_templates", r#"{"server":"resources"}"#),
+        (
+            "ReadMcpResourceTool",
+            r#"{"server":"resources","uri":"memo://codex/example-note"}"#,
+        ),
+    ];
+    // The catalog names the resource tools as Codex does.
+    let mut messages = serde_json::Map::new();
+    for name in [
+        "list_mcp_resources",
+        "list_mcp_resource_templates",
+        "read_mcp_resource",
+    ] {
+        let mut parameters = json!({
+            "type": "object",
+            "properties": {"server": {"type": "string", "description": format!("Catalog server for {name}.")}},
+            "additionalProperties": false,
+        });
+        if name == "read_mcp_resource" {
+            parameters["properties"]["uri"] = json!({"type": "string", "description": "Catalog URI returned by resource discovery."});
+            parameters["required"] = json!(["server", "uri"]);
+        } else {
+            parameters["properties"]["cursor"] =
+                json!({"type": "string", "description": "Catalog cursor from the previous page."});
+        }
+        messages.insert(
+            name.to_string(),
+            json!({
+                "description": format!("Catalog instructions for {name}."),
+                "parameters": parameters.to_string(),
+            }),
+        );
+    }
+    let catalog = serde_json::from_value(json!(messages))?;
+    let mut test = test_codex()
+        .with_config(claude_tools_on)
+        .with_config(move |config| {
+            super::super::configure_scenario_catalog(config);
+            config.code_mode.disable_in_process_fallback = true;
+            config
+                .features
+                .disable(Feature::McpConnectionSharing)
+                .expect("use a cacheable legacy catalog");
+            config
+                .features
+                .enable(Feature::CodeModeHost)
+                .expect("enable Code Mode host");
+            config
+                .mcp_servers
+                .set(HashMap::from([(
+                    "resources".to_string(),
+                    serde_json::from_value(json!({
+                        "command": command,
+                        "environment_id": remote_aware_environment_id(),
+                        "cwd": config.cwd,
+                    }))
+                    .expect("MCP resource fixture"),
+                )]))
+                .expect("configure resources server");
+        })
+        .with_model_info_override("gpt-6-astra", move |model| {
+            model.tool_mode = Some(tool_mode);
+            model.use_responses_lite = false;
+            let model_messages = model.model_messages.as_mut().expect("model messages");
+            model_messages
+                .tools
+                .get_or_insert_with(Default::default)
+                .mcp_resources = Some(catalog);
+        })
+        .build_with_auto_env(&server)
+        .await?;
+    wait_for_mcp_server(&test.codex, "resources").await?;
+    let mut options = test.start_thread_options().await;
+    options.session_source = Some(SessionSource::SubAgent(SubAgentSource::Other(
+        "resource-discovery".to_string(),
+    )));
+    test.codex = test.thread_manager.start_thread(options).await?.thread;
+    let resource_calls = |id: &str, calls: &[(&str, &str)]| {
+        let mut events = vec![responses::ev_response_created(id)];
+        if tool_mode == ToolMode::CodeModeOnly {
+            let script = calls
+                .iter()
+                .map(|(name, args)| format!("text(await tools.{name}({args}));"))
+                .collect::<Vec<_>>()
+                .join("\n");
+            events.push(responses::ev_custom_tool_call(id, "exec", &script));
+        } else {
+            events.extend(calls.iter().map(|(name, args)| {
+                responses::ev_function_call(&format!("{id}-{name}"), name, args)
+            }));
+        }
+        events.push(responses::ev_completed(id));
+        responses::sse(events)
+    };
+    let broad = [
+        ("ListMcpResourcesTool", "{}"),
+        ("list_mcp_resource_templates", "{}"),
+    ];
+    let mock = responses::mount_sse_sequence(
+        &server,
+        vec![
+            resource_calls("broad", &broad),
+            responses::sse_completed("broad-done"),
+            resource_calls("resources-call", &calls),
+            responses::sse_completed("done"),
+        ],
+    )
+    .await;
+    test.submit_turn("List available MCP resources and templates.")
+        .await?;
+    let (config, _) = test.codex.current_mcp_config_and_runtime_context().await;
+    assert_eq!(
+        test.codex
+            .mcp_connection_statuses(&config)
+            .await
+            .get(&McpServerKey::unscoped("resources")),
+        Some(&McpServerConnectionStatus::NotStarted)
+    );
+    test.submit_turn("Query the deferred server by name and read its example note.")
+        .await?;
+    let requests = mock.requests();
+    assert_eq!(requests.len(), 4);
+    if tool_mode == ToolMode::Direct {
+        let output = requests[1]
+            .function_call_output_text("broad-list_mcp_resource_templates")
+            .expect("aggregate result");
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&output)?,
+            json!({"resourceTemplates": [], "deferredServers": ["resources"]})
+        );
+        // `ListMcpResourcesTool` has a result text of its own.
+        let listed = requests[1]
+            .function_call_output_text("broad-ListMcpResourcesTool")
+            .expect("list result");
+        assert!(!listed.is_empty());
+    }
+    let body = requests[0].body_json();
+    // `ListMcpResourcesTool` and `ReadMcpResourceTool` carry Claude Code's own text.
+    for name in ["ListMcpResourcesTool", "ReadMcpResourceTool"] {
+        if tool_mode == ToolMode::CodeModeOnly {
+            assert!(requests[0].body_contains_text(&format!("### `{name}`")));
+        } else {
+            assert!(
+                body["tools"]
+                    .as_array()
+                    .expect("tools")
+                    .iter()
+                    .any(|tool| tool["name"] == name)
+            );
+        }
+    }
+    // The catalog's text reaches the resource tool that stays Codex's.
+    for (name, message) in messages
+        .iter()
+        .filter(|(name, _)| *name == "list_mcp_resource_templates")
+    {
+        if tool_mode == ToolMode::CodeModeOnly {
+            assert!(
+                requests[0]
+                    .body_contains_text(message["description"].as_str().expect("description"))
+            );
+            assert!(requests[0].body_contains_text(&format!("Catalog server for {name}.")));
+        } else {
+            let tool = body["tools"]
+                .as_array()
+                .expect("tools")
+                .iter()
+                .find(|tool| tool["name"] == *name)
+                .expect("resource tool");
+            assert_eq!(
+                tool,
+                &json!({
+                    "type": "function", "name": name, "description": message["description"],
+                    "parameters": serde_json::from_str::<serde_json::Value>(message["parameters"].as_str().expect("parameters"))?,
+                    "strict": false,
+                })
+            );
+        }
+    }
+    assert!(requests[3].body_contains_text("Example Note"));
+    assert!(requests[3].body_contains_text("memo://codex/{slug}"));
+    assert!(
+        requests[3]
+            .body_contains_text("This is a sample MCP resource served by the rmcp test server.")
+    );
+    if tool_mode == ToolMode::CodeModeOnly {
+        insta::assert_snapshot!(
+            "mcp_resource_messages",
+            context_snapshot::format_request_history_snapshot(
+                "Broad discovery names the dormant server. Calling it by name returns its resources and templates through Code Mode.",
+                &requests,
+                &ContextSnapshotOptions::default().include_request_settings(),
+            )
+        );
+    }
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn resource_helpers_yield_namespace_to_mcp_server() -> Result<()> {
+    core_test_support::skip_if_claude_compat_off!(Ok(()));
+    skip_if_no_network!(Ok(()));
+    let server = responses::start_mock_server().await;
+    let command = remote_aware_stdio_server_bin()?;
+    let test = test_codex()
+        .with_config(claude_tools_on)
+        .with_config(move |config| {
+            super::super::configure_scenario_catalog(config);
+            config.tool_registry.error_on_tool_collisions = true;
+            config
+                .features
+                .enable(Feature::NonPrefixedMcpToolNames)
+                .unwrap();
+            config.non_prefixed_mcp_tool_servers = Some(vec!["mcp_utils".to_string()]);
+            config
+                .mcp_servers
+                .set(HashMap::from([(
+                    "mcp_utils".to_string(),
+                    serde_json::from_value(json!({
+                        "command": command,
+                        "environment_id": remote_aware_environment_id(),
+                        "cwd": config.cwd,
+                        "enabled_tools": ["echo"],
+                    }))
+                    .expect("MCP fixture"),
+                )]))
+                .expect("configure MCP server");
+        })
+        .with_model_info_override("gpt-6-astra", |model| {
+            model.tool_mode = Some(ToolMode::Direct);
+            model.supports_search_tool = false;
+            model.use_responses_lite = false;
+            model
+                .experimental_supported_tools
+                .push("deferred_mcp_resource_tools".to_string());
+        })
+        .build_with_auto_env(&server)
+        .await?;
+    wait_for_mcp_server(&test.codex, "mcp_utils").await?;
+    let mock = responses::mount_sse_once(&server, responses::sse_completed("done")).await;
+    test.submit_turn("Inspect available tools.").await?;
+
+    let request = mock.single_request();
+    assert!(request.tool_by_name("mcp_utils", "echo").is_some());
+    let body = request.body_json();
+    let tools = body["tools"].as_array().expect("request tools");
+    // Two of the helpers are offered under Claude Code's names.
+    for name in [
+        "ListMcpResourcesTool",
+        "list_mcp_resource_templates",
+        "ReadMcpResourceTool",
+    ] {
+        assert!(
+            tools.iter().any(|tool| tool["name"] == name),
+            "missing {name}"
+        );
+        assert!(request.tool_by_name("mcp_utils", name).is_none());
+    }
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn resource_helpers_across_server_changes() -> Result<()> {
+    core_test_support::skip_if_claude_compat_off!(Ok(()));
+    let server = responses::start_mock_server().await;
+    let mcp = responses::start_mock_server().await;
+    // Empty tools isolate the resource helper definitions from the separate
+    // deferred and MCP type guidance when the first server comes and goes.
+    let empty_server =
+        AppsTestServer::mount_with_tools(&mcp, Arc::new(Mutex::new(Vec::new()))).await?;
+    let test = test_codex()
+        .with_config(claude_tools_on)
+        .with_config(move |config| {
+            super::super::configure_scenario_catalog(config);
+            config.code_mode.disable_in_process_fallback = true;
+            config.features.enable(Feature::CodeModeHost).unwrap();
+        })
+        .with_model_info_override("gpt-6-astra", |model| {
+            model.tool_mode = Some(ToolMode::CodeModeOnly);
+            model.use_responses_lite = false;
+        })
+        .build_with_auto_env(&server)
+        .await?;
+    let script = r#"text(await tools.ListMcpResourcesTool({}));
+    text(await tools.list_mcp_resource_templates({}));
+    try {
+      await tools.ReadMcpResourceTool({ server: "missing", uri: "memo://missing" });
+    } catch (error) {
+      text(String(error));
+    }"#;
+    let mut events = Vec::new();
+    for phase in ["before", "registered", "removed"] {
+        events.push(responses::sse(vec![
+            responses::ev_custom_tool_call(phase, "exec", script),
+            responses::ev_completed(phase),
+        ]));
+        events.push(responses::sse_completed(&format!("{phase}-done")));
+    }
+    let mock = responses::mount_sse_sequence(&server, events).await;
+    test.submit_turn("Inspect resources without any configured server.")
+        .await?;
+    let current = test.codex.config().await;
+    let mut next = current.as_ref().clone();
+    next.mcp_servers.set(HashMap::from([(
+        "resources".to_string(),
+        serde_json::from_value(json!({
+            "url": format!("{}/api/codex/ps/mcp", empty_server.chatgpt_base_url),
+        }))?,
+    )]))?;
+    assert_eq!(
+        test.codex.refresh_mcp_config(current, next).await,
+        ConfigRefreshOutcome::Published,
+    );
+    let startup = wait_for_event_match(&test.codex, |event| match event {
+        EventMsg::McpStartupUpdate(update)
+            if update.server == "resources"
+                && !matches!(update.status, McpStartupStatus::Starting) =>
+        {
+            Some(update.status.clone())
+        }
+        _ => None,
+    })
+    .await;
+    assert!(matches!(startup, McpStartupStatus::Ready), "{startup:?}");
+    test.submit_turn("Inspect resources with one server.")
+        .await?;
+    let current = test.codex.config().await;
+    let mut next = current.as_ref().clone();
+    next.mcp_servers.set(HashMap::new())?;
+    assert_eq!(
+        test.codex.refresh_mcp_config(current, next).await,
+        ConfigRefreshOutcome::Published,
+    );
+    test.submit_turn("Inspect resources after removing the last server.")
+        .await?;
+    let requests = mock.requests();
+    let tools = requests
+        .iter()
+        .map(|request| request.body_json()["tools"].clone())
+        .collect::<Vec<_>>();
+    assert_eq!(requests.len(), 6);
+    assert_eq!(tools, vec![tools[0].clone(); requests.len()]);
+    for (request, phase) in
+        requests
+            .iter()
+            .skip(1)
+            .step_by(2)
+            .zip(["before", "registered", "removed"])
+    {
+        let output = request.custom_tool_call_output(phase).to_string();
+        // `ListMcpResourcesTool` says in a sentence that there is no resource.
+        assert!(output.contains("No resources found."), "{output}");
+        assert!(output.contains(r#"{\"resourceTemplates\":[]}"#), "{output}");
+        assert!(output.contains("unknown MCP server 'missing'"), "{output}");
+    }
+    test.codex.shutdown_and_wait().await?;
+    Ok(())
+}

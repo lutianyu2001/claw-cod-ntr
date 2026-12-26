@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright 2025 OpenAI
+// SPDX-FileCopyrightText: 2026 Tianyu (Sky) Lu
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Tianyu (Sky) Lu in 2026: added tests through Claude Code's tool set
+
 //! Environment startup failures reach the model, and transient failures can recover next turn.
 use super::*;
 use codex_core::ThreadEvictionOutcome;
@@ -615,3 +620,6 @@ async fn worker_keeps_offline_workspace_across_spawn_and_resume(
     check_worker_turn("resume", &resumed, !revoked).await;
     Ok(())
 }
+
+#[path = "remote_env_failure_tests_claude_tools.rs"]
+mod claude_tools;
